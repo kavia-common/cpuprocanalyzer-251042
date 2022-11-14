@@ -114,9 +114,14 @@ uint SYS_MASK = 0x1F;
 
 #define MAX(x,y) ((x>y)?x:y)
 
-#define PROC_EVENT_NONE  0x00000000
-#define PROC_EVENT_FORK  0x00000001
-#define PROC_EVENT_EXEC  0x00000002
+#define PROC_EVENT_NONE      0x00000000
+#define PROC_EVENT_FORK      0x00000001
+#define PROC_EVENT_EXEC      0x00000002
+#define PROC_EVENT_UID       0x00000004
+#define PROC_EVENT_GID       0x00000040
+#define PROC_EVENT_COMM      0x00000200
+#define PROC_EVENT_COREDUMP  0x40000000
+#define PROC_EVENT_EXIT      0x80000000
 #ifdef PROCANALYZER_EXTENDER
 #define  RDK_LOG_ERROR 0
 #define  RDK_LOG_DEBUG 1
@@ -126,7 +131,9 @@ uint SYS_MASK = 0x1F;
 #define  EXTENDER_VENDOR_NAME_STR "vendor_name"
 #define  EXTENDER_MODEL_NAME_STR  "model"
 #endif
+
 pthread_mutex_t mtx;
+
 /**
  * @struct stPrevData
  *
@@ -163,10 +170,6 @@ typedef struct EnvVarNode
 
 map<unsigned int, struct stPrevData> prevData;
 
-FILE* fp_selectedps = NULL;
-FILE* fp_stat = NULL;
-FILE* fp_dataOut = NULL;
-
 #if defined  PROCANALYZER_BROADBAND
  #define CONFIG_PATH "/nvram"
  #define LOG_PATH    "/tmp"
@@ -185,22 +188,28 @@ long totalTimeElapsed_sec = 0;
 char strTime[80];
 list<string>  exclude_process_list;
 list<string> :: iterator it;
+
 #ifdef PROCANALYZER_EXTENDER
-// Get the Log level
 char* GetCurTimeStamp();
+
+// Get the Log level
 void get_proclog(int log_level,const char * log_module ,const char *format, ...)
 {
      printf("%s\t",GetCurTimeStamp());
-    if(log_level==0){
+    if(log_level==0)
+    {
         printf("<ERROR>\t");
     }
-    else if(log_level==1){
+    else if(log_level==1)
+    {
         printf("<DEBUG>\t");
     }
-    else if(log_level==2){
+    else if(log_level==2)
+    {
         printf("<INFO>\t");
     }
-    else if(log_level==3){
+    else if(log_level==3)
+    {
         printf("<TRACE1>\t");
     }
     va_list args;
@@ -220,7 +229,7 @@ int get_device_param(char* param,char* value)
     FILE * fp = popen(tmp_string, "r");
     if (fp == 0)
     {
-       RDK_LOG(RDK_LOG_ERROR, "LOG.RDK.CPUPROCANALYZER", " popen failed.Failed to run the command.\n");
+       RDK_LOG(RDK_LOG_ERROR,"LOG.RDK.CPUPROCANALYZER"," popen failed.Failed to run the command.\n");
        return -1;
     }
     fgets(buf1, BUFF_SIZE_64, fp);
@@ -231,6 +240,7 @@ int get_device_param(char* param,char* value)
 #endif
 
 char* removespaces(char *str);
+
 int read_config_param(const char *paramname,const char *filename,char *res)
 {
     FILE *fp = fopen(filename,"r");
@@ -259,13 +269,13 @@ int read_config_param(const char *paramname,const char *filename,char *res)
 
 char* removespaces(char *str)
 {
-        int i=0,j=0;
-        while(str[i] != NULL)
-        {
-                if (str[i] != ' ')
-                      str[j++] = str[i];
-           i++;
-        }
+    int i=0,j=0;
+    while(str[i] != NULL)
+    {
+        if (str[i] != ' ')
+            str[j++] = str[i];
+        i++;
+    }
     str[j] = '\0';
     return str;
 }
@@ -284,27 +294,28 @@ char* removespaces(char *str)
  *  @param[in] fp           File Pointer
  *  @param[in] procName     Process Name
  */
-void ReadProcessName(FILE* fp, char* procName)
+void ReadProcessName(char* procName)
 {
     char ch;
-    int i = 0;
-    while(!feof(fp) && fgetc(fp) != '(');
-    while(!feof(fp))
+    int i = 0, j = 0;
+    for (j = 0 ; procName[j] != '(' ; j++);
+    for ( ; i<strlen(procName) ;)
     {
-        ch = fgetc(fp);
-        if(ch == ')' || ferror(fp) || feof(fp)) break;
+        ch = procName[j+1];
+        if(ch == ')') break;
         //REPLACING CHARACTERS IN PROCESS NAME
-        if(ch == 0 || ch == ' ' || ch==':' || ch == '\\' || ch == '/' || ch == '[' || ch == ']' || ch == '{' || ch == '}' || ch == '(' || ch == ')')
+        if(ch == 0 || ch == ' ' || ch==':' || ch == '\\' || ch == '/' || ch == '[' || ch == ']' ||
+           ch == '{' || ch == '}' || ch == '(' || ch == ')')
             ch = '-';
         procName[i] = ch;
-
-        ++i;
+        ++i;++j;
     }
     procName[i] = '\0';
 }
 
 /**
- * @brief This function reads the Process Command Line Output from /proc/cmdline and removes extra characters.
+ * @brief This function reads the Process Command Line Output from /proc/cmdline and removes extra
+    characters.
  *
  * @param[in] fp         File Pointer
  * @param[in] str        String
@@ -336,23 +347,27 @@ char* GetValuesFromFile (char *fname, char *searchStr, char *strValue, unsigned 
 
     FILE *fp = fopen (fname, "r" );
 
-    if (!fp) {
-       RDK_LOG(RDK_LOG_ERROR, "LOG.RDK.CPUPROCANALYZER", "fopen failed.Failed to read %s\n", searchStr);
+    if (!fp)
+    {
+       RDK_LOG(RDK_LOG_ERROR, "LOG.RDK.CPUPROCANALYZER", "fopen failed.Failed to read %s\n",
+               searchStr);
        return NULL;
     }
 
     memset(buf1, 0, BUFF_SIZE_64);
     memset(tmpStr, 0, BUFF_SIZE_64);
 
-    while (fgets(buf1,BUFF_SIZE_64,fp)) {
-
-        if (strstr(buf1, searchStr)) {
+    while (fgets(buf1,BUFF_SIZE_64,fp))
+    {
+        if (strstr(buf1, searchStr))
+        {
             memset (srch, 0, sizeof(srch));
             sprintf(srch, "%s%%s", searchStr);
             sscanf (buf1, srch, tmpStr);
             strncpy (strValue, tmpStr, strValueLen-1);
 
-            if (strValue[strlen(strValue)] == '\n') {
+            if (strValue[strlen(strValue)] == '\n')
+            {
                 strValue[strlen(strValue)] = '\0';
             }
             break;
@@ -390,7 +405,8 @@ void ReadRFCJson()
             featArr_obj = json_object_array_get_idx(feature_obj, i);
             name_obj = json_object_object_get(featArr_obj, "name");
             enable_obj = json_object_object_get(featArr_obj, "enable");
-            fprintf(fp1, "%s : %s\n", json_object_get_string(name_obj), json_object_get_string(enable_obj));
+            fprintf(fp1, "%s : %s\n", json_object_get_string(name_obj),
+                    json_object_get_string(enable_obj));
         }
         fclose(fp1);
     }
@@ -407,12 +423,14 @@ void GetNumOfClientsConnected(unsigned int *cliCount)
     char buf[8] = {0};
     FILE *fp = NULL;
 
-    fp = popen("dmcli eRT getv Device.Hosts.HostNumberOfEntries | grep value | awk '{print $5}'", "r");
+    fp = popen("dmcli eRT getv Device.Hosts.HostNumberOfEntries | grep value | awk '{print $5}'",
+               "r");
     if(fp)
     {
         if(fgets(buf, 8, fp))
         {
-            RDK_LOG(RDK_LOG_INFO, "LOG.RDK.CPUPROCANALYZER", "Number of Clients connected : %d\n", atoi(buf));
+            RDK_LOG(RDK_LOG_INFO, "LOG.RDK.CPUPROCANALYZER", "Number of Clients connected : %d\n",
+                    atoi(buf));
             *cliCount = atoi(buf);
         }
         pclose(fp);
@@ -434,26 +452,24 @@ void ReadDeviceName()
     char name[100]                 = "\0";
  
     #if defined PROCANALYZER_BROADBAND
-    memset (mfgname, 0, BUFF_SIZE_16);
-    GetValuesFromFile ("/etc/device.properties", "MANUFACTURE=", mfgname, sizeof(mfgname));
+      memset (mfgname, 0, BUFF_SIZE_16);
+      GetValuesFromFile ("/etc/device.properties", "MANUFACTURE=", mfgname, sizeof(mfgname));
 
-    if (strncmp(mfgname,"UNKNOWN",strlen(mfgname))) {
-        GetValuesFromFile ("/etc/device.properties", "MFG_NAME=", mfgname, sizeof(mfgname));
-    }
+      if (strncmp(mfgname,"UNKNOWN",strlen(mfgname)))
+      {
+          GetValuesFromFile ("/etc/device.properties", "MFG_NAME=", mfgname, sizeof(mfgname));
+      }
 
-    memset(devicename,0,BUFF_SIZE_16);
-    GetValuesFromFile ("/etc/device.properties", "BOX_TYPE=", devicename, sizeof(devicename));
+      memset(devicename,0,BUFF_SIZE_16);
+      GetValuesFromFile ("/etc/device.properties", "BOX_TYPE=", devicename, sizeof(devicename));
     #elif defined PROCANALYZER_EXTENDER
-    get_device_param(EXTENDER_VENDOR_NAME_STR,mfgname);
-    get_device_param(EXTENDER_MODEL_NAME_STR,devicename);
+      get_device_param(EXTENDER_VENDOR_NAME_STR,mfgname);
+      get_device_param(EXTENDER_MODEL_NAME_STR,devicename);
     #else
-
-    memset (mfgname, 0, BUFF_SIZE_16);
-    GetValuesFromFile ("/etc/device.properties", "MFG_NAME=", mfgname, sizeof(mfgname));
-
-    memset(devicename,0,BUFF_SIZE_16);
-    GetValuesFromFile ("/etc/device.properties", "DEVICE_NAME=", devicename, sizeof(devicename));
-
+      memset (mfgname, 0, BUFF_SIZE_16);
+      GetValuesFromFile ("/etc/device.properties", "MFG_NAME=", mfgname, sizeof(mfgname));
+      memset(devicename,0,BUFF_SIZE_16);
+      GetValuesFromFile ("/etc/device.properties", "DEVICE_NAME=", devicename, sizeof(devicename));
     #endif
 
     memset (name, 0, sizeof(name));
@@ -462,19 +478,23 @@ void ReadDeviceName()
     memset(buildname, 0, sizeof(buildname));
     GetValuesFromFile ("/version.txt", "imagename:", buildname, sizeof(buildname));
 
-    if (!strcmp(buildname, "")) {
+    if (!strcmp(buildname, ""))
+    {
         GetValuesFromFile ("/version.txt", "imagename=", buildname, sizeof(buildname));
     }
 
 
     FILE *fpout = fopen(LOG_PATH"/cpuprocanalyzer/deviceinfo.data", "w");
 
-    if (!fpout) {
+    if (!fpout)
+    {
         RDK_LOG(RDK_LOG_ERROR, "LOG.RDK.CPUPROCANALYZER", "Could not open deviceInfo.data.\n");
     }
-    else {
+    else
+    {
         fprintf(fpout, "DEVICE_NAME:%s\nBUILD_NAME:%s\n ", name, buildname);
-        RDK_LOG(RDK_LOG_INFO, "LOG.RDK.CPUPROCANALYZER", "Device name %s and Build name  %s written successfully.\n",name, buildname);
+        RDK_LOG(RDK_LOG_INFO, "LOG.RDK.CPUPROCANALYZER", "Device name %s and Build name"
+                              " %s written successfully.\n",name, buildname);
         fclose (fpout);
     }
 }
@@ -493,7 +513,8 @@ void ReadDeviceName()
  *
  * @brief Holds status of Process data such as :
  * - PID of process, Process State, Parent PID, Process Group ID, Session ID of the Process.
- * - The Kernel Flags word of the Process, Major Faults, Minor Faults, Nice value, Number of threads in the process.
+ * - The Kernel Flags word of the Process, Major Faults, Minor Faults, Nice value, Number of
+     threads in the process.
  * - Resident Set Size, Virtual memory size, Real-time scheduling priority, Scheduling Policy.
  */
 struct stProcData
@@ -529,19 +550,53 @@ struct stProcData
  *
  * @param[in] fp_procStat       File Pointer
  */
-    void ReadProcStat(FILE* fp_procStat)
+    void ReadProcStat(FILE* fp_procStat, int is_dynamic)
     {
-
-        fscanf(fp_procStat, "%d", &d_pid);
-        ReadProcessName(fp_procStat, s_comm);
-        fscanf(fp_procStat, " %c %d %d %d %d %d %u %lu %lu %lu %lu %lu %lu %ld %ld %ld %ld %ld %ld %llu %lu %ld %lu %lu %lu %lu %lu %lu %lu %lu %lu %lu %lu %lu %lu %d %d %u %u %llu %lu %ld", &c_state, &d_ppid, &d_pgrp, &d_session, &d_tty_nr, &d_tpgid, &u_flags, &lu_minflt, &lu_cminflt, &lu_majflt, &lu_cmajflt, &lu_utime, &lu_stime, &ld_cutime, &ld_cstime, &ld_priority, &ld_nice, &ld_num_threads, &ld_itrealvalue, &llu_starttime, &lu_vsize, &ld_rss, &lu_rsslim, &lu_startcode, &lu_endcode, &lu_startstack, &lu_kstkesp, &lu_kstkeip, &lu_signal, &lu_blocked, &lu_sigignore, &lu_sigcatch, &lu_wchan, &lu_nswap, &lu_cnswap, &d_exit_signal, &d_processor, &u_rt_priority, &u_policy, &llu_delayacct_blkio_ticks, &lu_guest_time, &ld_cguest_time);
-
-        RDK_LOG(RDK_LOG_TRACE1, "LOG.RDK.CPUPROCANALYZER","%s(%d): %d %s %c %d %d %d %d %d %u %lu %lu %lu %lu %lu %lu %ld %ld %ld %ld %ld %ld %llu %lu %ld %lu %lu %lu %lu %lu %lu %lu %lu %lu %lu %lu %lu %lu %d %d %u %u %llu %lu %ld\n", __func__, __LINE__, d_pid, s_comm, c_state, d_ppid, d_pgrp, d_session, d_tty_nr, d_tpgid, u_flags, lu_minflt, lu_cminflt, lu_majflt, lu_cmajflt, lu_utime, lu_stime, ld_cutime, ld_cstime, ld_priority, ld_nice, ld_num_threads, ld_itrealvalue, llu_starttime, lu_vsize, ld_rss, lu_rsslim, lu_startcode, lu_endcode, lu_startstack, lu_kstkesp, lu_kstkeip, lu_signal, lu_blocked, lu_sigignore, lu_sigcatch, lu_wchan, lu_nswap, lu_cnswap, d_exit_signal, d_processor, u_rt_priority, u_policy, llu_delayacct_blkio_ticks, lu_guest_time, ld_cguest_time);
-
+        if (!is_dynamic)
+        {
+            fscanf(fp_procStat, "%d %s %c %d %d %d %d %d %u %lu %lu %lu %lu %lu %lu %ld %ld %ld %ld %ld %ld %llu %lu %ld %lu %lu %lu %lu %lu %lu %lu %lu %lu %lu %lu %lu %lu %d %d %u %u %llu %lu %ld",
+                                &d_pid, s_comm, &c_state, &d_ppid, &d_pgrp, &d_session, &d_tty_nr,
+                                &d_tpgid, &u_flags, &lu_minflt, &lu_cminflt, &lu_majflt, &lu_cmajflt,
+                                &lu_utime, &lu_stime, &ld_cutime, &ld_cstime, &ld_priority, &ld_nice,
+                                &ld_num_threads, &ld_itrealvalue, &llu_starttime, &lu_vsize, &ld_rss,
+                                &lu_rsslim, &lu_startcode, &lu_endcode, &lu_startstack, &lu_kstkesp,
+                                &lu_kstkeip, &lu_signal, &lu_blocked, &lu_sigignore, &lu_sigcatch,
+                                &lu_wchan, &lu_nswap, &lu_cnswap, &d_exit_signal, &d_processor,
+                                &u_rt_priority, &u_policy, &llu_delayacct_blkio_ticks, &lu_guest_time,
+                                &ld_cguest_time);
+            ReadProcessName(s_comm);
+            RDK_LOG(RDK_LOG_TRACE1, "LOG.RDK.CPUPROCANALYZER","%s(%d): %d %s %c %d %d %d %d %d %u %lu %lu %lu %lu %lu %lu %ld %ld %ld %ld %ld %ld %llu %lu %ld %lu %lu %lu %lu %lu %lu %lu %lu %lu %lu %lu %lu %lu %d %d %u %u %llu %lu %ld\n",
+                                     __func__, __LINE__, d_pid, s_comm, c_state, d_ppid,
+                                     d_pgrp, d_session, d_tty_nr, d_tpgid, u_flags, lu_minflt,
+                                     lu_cminflt, lu_majflt, lu_cmajflt, lu_utime, lu_stime, ld_cutime,
+                                     ld_cstime, ld_priority, ld_nice, ld_num_threads, ld_itrealvalue,
+                                     llu_starttime, lu_vsize, ld_rss, lu_rsslim, lu_startcode, 
+                                     lu_endcode, lu_startstack, lu_kstkesp, lu_kstkeip, lu_signal,
+                                     lu_blocked, lu_sigignore, lu_sigcatch, lu_wchan, lu_nswap,
+                                     lu_cnswap, d_exit_signal, d_processor, u_rt_priority, u_policy,
+                                     llu_delayacct_blkio_ticks, lu_guest_time, ld_cguest_time);
+        }
+        else
+        {
+            fscanf(fp_procStat, "%d %s %c %d %d %d %d %d %u %lu %lu %lu %lu %lu %lu %ld %ld %ld %ld %ld %ld %llu %lu %ld %lu",
+                                &d_pid, s_comm, &c_state, &d_ppid, &d_pgrp, &d_session, &d_tty_nr,
+                                &d_tpgid, &u_flags, &lu_minflt, &lu_cminflt, &lu_majflt, &lu_cmajflt,
+                                &lu_utime, &lu_stime, &ld_cutime, &ld_cstime, &ld_priority, &ld_nice,
+                                &ld_num_threads, &ld_itrealvalue, &llu_starttime, &lu_vsize, &ld_rss,
+                                &lu_rsslim);
+            ReadProcessName(s_comm);
+            RDK_LOG(RDK_LOG_TRACE1, "LOG.RDK.CPUPROCANALYZER","%s(%d): %d %s %c %d %d %d %d %d %u %lu %lu %lu %lu %lu %lu %ld %ld %ld %ld %ld %ld %llu %lu %ld %lu\n",
+                                    __func__, __LINE__, d_pid, s_comm, c_state, d_ppid, d_pgrp,
+                                    d_session, d_tty_nr, d_tpgid, u_flags, lu_minflt, lu_cminflt,
+                                    lu_majflt, lu_cmajflt, lu_utime, lu_stime, ld_cutime, ld_cstime,
+                                    ld_priority, ld_nice, ld_num_threads, ld_itrealvalue,
+                                    llu_starttime, lu_vsize, ld_rss, lu_rsslim);
+        }
     }
 
 /**
- * @brief This function constructs a file name based on parameters such as - output Directory Name,PID value,s_comm data,PID value,s_comm data. 
+ * @brief This function constructs a file name based on parameters such as -
+         output Directory Name,PID value,s_comm data,PID value,s_comm data. 
  * For example : "/opt/logs/cpuprocanalyzer/<PID value>/s_comm/<PID value>/s_comm"
  *
  * @param[in] outProcFilename       Output Process Filename
@@ -550,16 +605,19 @@ struct stProcData
     {
         if(is_dynamic == 1)
         {
-            sprintf(outProcFilename, "%s%d_%s/%d_%s.data", outputDynamicDir.c_str(), d_pid, s_comm,d_pid,s_comm);
+            sprintf(outProcFilename, "%s%d_%s/%d_%s.data", outputDynamicDir.c_str(), d_pid,
+                    s_comm,d_pid,s_comm);
         }
         else
         {
-            sprintf(outProcFilename, "%s%d_%s/%d_%s.data", outputDir.c_str(), d_pid, s_comm,d_pid, s_comm);
+            sprintf(outProcFilename, "%s%d_%s/%d_%s.data", outputDir.c_str(), d_pid, s_comm,d_pid,
+                    s_comm);
         }
     }
 
 /**
- * @brief This function constructs a file name based on parameters such as - output Directory Name,PPID value,Parent process Name,PID value,s_comm data. 
+ * @brief This function constructs a file name based on parameters such as -
+          output Directory Name,PPID value,Parent process Name,PID value,s_comm data. 
  * For example : "/opt/logs/cpuprocanalyzer/<PPID value>/<Parent process name>/<PID value>/s_comm"
  *
  * @param[in] outProcFilename       Output Process Filename
@@ -568,7 +626,8 @@ struct stProcData
  */
     void OutFilename(char* outProcFilename, int ppid, char* pname)
     {
-        sprintf(outProcFilename, "%s%d_%s/threads/%d_%s.data", outputDir.c_str(), ppid, pname, d_pid, s_comm);
+        sprintf(outProcFilename, "%s%d_%s/threads/%d_%s.data", outputDir.c_str(), ppid, pname,
+                d_pid, s_comm);
     }
 
 /**
@@ -644,7 +703,8 @@ char* GetCurTimeStamp()
  *
  * @param[in]  filename      Name of the File
  * @param[out] memParam      Memory Parameters
- * @param[in]  param         It can be parameter like Virtual Memory Size, Resident Set Size and Size Of Stack.
+ * @param[in]  param         It can be parameter like Virtual Memory Size, Resident Set Size
+                             and Size Of Stack.
  */
 void GetMemParams(char* filename, unsigned long* memParam, char* param)
 {
@@ -671,7 +731,8 @@ void GetMemParams(char* filename, unsigned long* memParam, char* param)
     }
     else
     {
-        RDK_LOG(RDK_LOG_ERROR, "LOG.RDK.CPUPROCANALYZER", "%s(%d): ERROR opening the file: %s\n", __func__, __LINE__, filename);
+        RDK_LOG(RDK_LOG_ERROR, "LOG.RDK.CPUPROCANALYZER", "%s(%d): ERROR opening the file: %s\n",
+                                __func__, __LINE__, filename);
     }
 }
 
@@ -684,7 +745,8 @@ void GetMemParams(char* filename, unsigned long* memParam, char* param)
  * - The fourth field consists of two numbers separated by a slash (/), where :
  *   First number is the number of currently executing kernel scheduling entities(processes,threads);
  *   this will be less than or equal to the number of CPUs.
- * - The value after the slash is the number of kernel scheduling entities that currently exist on the system.
+ * - The value after the slash is the number of kernel scheduling entities that currently
+     exist on the system.
  * - The fifth field is the PID of the process.
  *
  * @param[out] loadavg      Load Average value
@@ -695,7 +757,8 @@ void GetLoadAverage(float* loadavg)
     FILE *fp;
     if ((fp = fopen("/proc/loadavg", "r")) == NULL)
     {
-        RDK_LOG(RDK_LOG_ERROR, "LOG.RDK.CPUPROCANALYZER", "%s(%d): ERROR reading file: /proc/loadavg", __func__, __LINE__);
+        RDK_LOG(RDK_LOG_ERROR,"LOG.RDK.CPUPROCANALYZER","%s(%d): ERROR reading file: /proc/loadavg",
+                                __func__, __LINE__);
     }
     else
     {
@@ -707,7 +770,8 @@ void GetLoadAverage(float* loadavg)
 /**
  * @brief This function gives information about Used memory.
  *
- * - It reports statistics about memory usage on the system and gives information like Total usable RAM and Free Memory.
+ * - It reports statistics about memory usage on the system and gives information like
+     Total usable RAM and Free Memory.
  * - Used Memory is calculated by subtracting Free Memory from Total Memory.
  *
  * @param[out] mem      Used Memory value
@@ -750,14 +814,16 @@ void GetUsedMemory(unsigned long* mem)
     }
     else
     {
-        RDK_LOG(RDK_LOG_ERROR, "LOG.RDK.CPUPROCANALYZER", "%s(%d): ERROR opening the file: /proc/meminfo\n", __func__, __LINE__);
+        RDK_LOG(RDK_LOG_ERROR, "LOG.RDK.CPUPROCANALYZER", "%s(%d): ERROR opening the file: /proc/meminfo\n",
+                                __func__, __LINE__);
     }
 }
 
 /**
  * @brief This function gives the Idle percent value.
  *
- * - Idle time is the amount of time the CPU was not busy or otherwise, the amount of time it executed the System Idle process.
+ * - Idle time is the amount of time the CPU was not busy or otherwise,
+     the amount of time it executed the System Idle process.
  * - Idle time actually measures unused CPU capacity.
  *
  * @param[out] idlepercent      Idle Percent Value
@@ -779,8 +845,8 @@ void GetIdlePercent(float* idlePercent)
 
         prevCPUInfo.total = currentCPUInfo.total;
         prevCPUInfo.idle = currentCPUInfo.idle;
+        fclose(fp);
     }
-    fclose(fp);
 }
 
 /**
@@ -793,7 +859,8 @@ void CreateExclusionList()
     system(tmp_string);
     sprintf(tmp_string,"busybox --list");
     FILE * fp = popen( tmp_string, "r" );
-    if ( fp == 0 ) {
+    if ( fp == 0 )
+    {
         RDK_LOG(RDK_LOG_ERROR, "LOG.RDK.CPUPROCANALYZER","Could not get busy box list\n");
         return;
     }
@@ -805,7 +872,7 @@ void CreateExclusionList()
         memset(buf1,0,sizeof(buf1));
     }
     pclose(fp);
-    //exclude_process_list.push_back("cpuprocanalyzer");
+    exclude_process_list.push_back("cpuprocanalyzer");
 }
 
 /**
@@ -873,7 +940,8 @@ uint SetMask(char* res)
     char *token = strtok(res, ",");
     while(token != NULL)
     {
-        RDK_LOG(RDK_LOG_INFO, "LOG.RDK.CPUPROCANALYZER","Token = %s, Strlen = %d, sizeof() = %d\n", token, strlen(token), sizeof(token));
+        RDK_LOG(RDK_LOG_INFO, "LOG.RDK.CPUPROCANALYZER","Token = %s, Strlen = %d, sizeof() = %d\n",
+                               token, strlen(token), sizeof(token));
         if(strncmp(token,"cpu",strlen(token)) == 0)
         {
             bit_mask |= CPU_MASK;
@@ -913,7 +981,8 @@ uint SetMask(char* res)
 /**
  * @brief This function gives status information about the process.
  *
- * - Information such as Process Name, PID of the parent, Virtual memory size, Resident set size, Size of Stack.
+ * - Information such as Process Name, PID of the parent, Virtual memory size,
+     Resident set size, Size of Stack.
  *
  * @param[in] procData      Process Data
  * @param[in] ppid          Parent pid,default to 0
@@ -930,14 +999,18 @@ int LogProcData(stProcData* procData, int ppid=0, char* pname="",int is_dynamic=
     int FDCount=0;
     string searchstr   = ".sh";
     string searchstr_1 = "kworker";
+    unsigned int status = 0;
+    FILE* fp_stat = NULL;
+    FILE* fp_dataOut = NULL;
     string s;
     memset(tmp_string,0,1024);
     (ppid != 0) ? sprintf(tmp_string, "/proc/%d/task/%d/stat", ppid, procData->d_pid)
     : sprintf(tmp_string, "/proc/%d/stat", procData->d_pid);
 
     fp_stat = fopen(tmp_string, "r");
-    if(fp_stat)   {
-        procData->ReadProcStat(fp_stat);
+    if(fp_stat)
+    {
+        procData->ReadProcStat(fp_stat, is_dynamic);
         fclose(fp_stat);
     }
     else
@@ -978,19 +1051,22 @@ int LogProcData(stProcData* procData, int ppid=0, char* pname="",int is_dynamic=
         }
     }
 
-    if(PROC_MASK & MEMORY_MASK)
+    if (!is_dynamic)
     {
-       (ppid != 0) ? sprintf(tmp_string, "/proc/%d/task/%d/status", ppid, procData->d_pid)
-       : sprintf(tmp_string, "/proc/%d/status", procData->d_pid);
-       GetMemParams(tmp_string, &vmStack, "VmStk:");
-       GetMemParams(tmp_string, &vmSize, "VmSize:");
-       GetMemParams(tmp_string, &vmRSS, "VmRSS:");
-    }
-    if(PROC_MASK & FDCOUNT_MASK)
-    {
-       (ppid != 0) ? snprintf(tmp_string, sizeof(tmp_string), "ls /proc/%d/task/%d/fd | wc -l", ppid, procData->d_pid)
-       : snprintf(tmp_string, sizeof(tmp_string), "ls /proc/%d/fd | wc -l", procData->d_pid);
-       GetFDCount(tmp_string, &FDCount);
+        if(PROC_MASK & MEMORY_MASK)
+        {
+           (ppid != 0) ? sprintf(tmp_string, "/proc/%d/task/%d/status", ppid, procData->d_pid)
+           : sprintf(tmp_string, "/proc/%d/status", procData->d_pid);
+           GetMemParams(tmp_string, &vmStack, "VmStk:");
+           GetMemParams(tmp_string, &vmSize, "VmSize:");
+           GetMemParams(tmp_string, &vmRSS, "VmRSS:");
+        }
+        if(PROC_MASK & FDCOUNT_MASK)
+        {
+           (ppid != 0) ? snprintf(tmp_string, sizeof(tmp_string), "ls /proc/%d/task/%d/fd | wc -l", ppid, procData->d_pid)
+           : snprintf(tmp_string, sizeof(tmp_string), "ls /proc/%d/fd | wc -l", procData->d_pid);
+           GetFDCount(tmp_string, &FDCount);
+        }
     }
 
 
@@ -1018,7 +1094,9 @@ int LogProcData(stProcData* procData, int ppid=0, char* pname="",int is_dynamic=
         {
             RDK_LOG(RDK_LOG_DEBUG, "LOG.RDK.CPUPROCANALYZER","Rejecting process : %s\n", procData->s_comm);
             return 0;
-        } else if ( strstr(tmp_string,searchstr.c_str()) ) {
+        }
+        else if ( strstr(tmp_string,searchstr.c_str()) )
+        {
             sprintf(tmp_string, "/proc/%d/comm", procData->d_pid);
             FILE* fp_cmd = fopen(tmp_string, "r");
             if(fp_cmd)
@@ -1047,7 +1125,8 @@ int LogProcData(stProcData* procData, int ppid=0, char* pname="",int is_dynamic=
         }
     }
 
-    if (ppid != 0) {
+    if (ppid != 0)
+    {
         sprintf(tmp_string, "%s/%d_%s/threads/", outputDir.c_str(), ppid, pname);
     }
     else
@@ -1055,7 +1134,6 @@ int LogProcData(stProcData* procData, int ppid=0, char* pname="",int is_dynamic=
         if(is_dynamic  == 0)
         {
             sprintf(tmp_string, "%s%d_%s", outputDir.c_str(), procData->d_pid, procData->s_comm);
-
         }
         else
         {
@@ -1083,22 +1161,37 @@ int LogProcData(stProcData* procData, int ppid=0, char* pname="",int is_dynamic=
         gettimeofday(&currentTime, NULL);
         currentTime_usec = (currentTime.tv_sec*1000000.0)+currentTime.tv_usec;
 
-        timeDiff_usec = currentTime_usec - prevData[procData->d_pid].prevTotalCPUTime_usec;
-        if(timeDiff_usec == 0) timeDiff_usec = 1;
-        cpuUseRaise = 100*(currentTotalUsedCPUTime - prevData[procData->d_pid].prevTotalUsedCPUTime)/(sysconf(_SC_CLK_TCK)*timeDiff_usec/1000000);
-        cpuUseRaise_User = 100*(currentUserUsedCPUTime - prevData[procData->d_pid].prevUserUsedCPUTime)/(sysconf(_SC_CLK_TCK)*timeDiff_usec/1000000);
-        cpuUseRaise_System = 100*(currentSystemUsedCPUTime - prevData[procData->d_pid].prevSystemUsedCPUTime)/(sysconf(_SC_CLK_TCK)*timeDiff_usec/1000000);
-        if(ppid == 0)
-            RDK_LOG(RDK_LOG_TRACE1, "LOG.RDK.CPUPROCANALYZER", "%s(%d): %d %0.2lf %0.2lf %0.2lf %ld %ld %0.2lf %0.2lf\n", __func__, __LINE__, procData->d_pid, cpuUseRaise, cpuUseRaise_User, cpuUseRaise_System, currentTotalUsedCPUTime, prevData[procData->d_pid].prevTotalUsedCPUTime, sysconf(_SC_CLK_TCK), timeDiff_usec);
-        majorFaultsRaise = (currentTotalMajorFaultsRaised - prevData[procData->d_pid].prevTotalMajFaultsRaised);
+        if(!is_dynamic)
+        {
+            timeDiff_usec = currentTime_usec - prevData[procData->d_pid].prevTotalCPUTime_usec;
+            if(timeDiff_usec == 0) timeDiff_usec = 1;
+            cpuUseRaise = 100*(currentTotalUsedCPUTime - prevData[procData->d_pid].prevTotalUsedCPUTime)/(sysconf(_SC_CLK_TCK)*timeDiff_usec/1000000);
+            cpuUseRaise_User = 100*(currentUserUsedCPUTime - prevData[procData->d_pid].prevUserUsedCPUTime)/(sysconf(_SC_CLK_TCK)*timeDiff_usec/1000000);
+            cpuUseRaise_System = 100*(currentSystemUsedCPUTime - prevData[procData->d_pid].prevSystemUsedCPUTime)/(sysconf(_SC_CLK_TCK)*timeDiff_usec/1000000);
+            if(ppid == 0)
+                RDK_LOG(RDK_LOG_TRACE1, "LOG.RDK.CPUPROCANALYZER", "%s(%d): %d %0.2lf %0.2lf %0.2lf %ld %ld %0.2lf %0.2lf\n", __func__, __LINE__, procData->d_pid, cpuUseRaise, cpuUseRaise_User, cpuUseRaise_System, currentTotalUsedCPUTime, prevData[procData->d_pid].prevTotalUsedCPUTime, sysconf(_SC_CLK_TCK), timeDiff_usec);
+            majorFaultsRaise = (currentTotalMajorFaultsRaised - prevData[procData->d_pid].prevTotalMajFaultsRaised);
 
-        prevData[procData->d_pid].prevTotalUsedCPUTime = currentTotalUsedCPUTime;
-        prevData[procData->d_pid].prevUserUsedCPUTime = currentUserUsedCPUTime;
-        prevData[procData->d_pid].prevSystemUsedCPUTime = currentSystemUsedCPUTime;
-        prevData[procData->d_pid].prevTotalCPUTime_usec = currentTime_usec;
-        prevData[procData->d_pid].prevTotalMajFaultsRaised = currentTotalMajorFaultsRaised;
+            prevData[procData->d_pid].prevTotalUsedCPUTime = currentTotalUsedCPUTime;
+            prevData[procData->d_pid].prevUserUsedCPUTime = currentUserUsedCPUTime;
+            prevData[procData->d_pid].prevSystemUsedCPUTime = currentSystemUsedCPUTime;
+            prevData[procData->d_pid].prevTotalCPUTime_usec = currentTime_usec;
+            prevData[procData->d_pid].prevTotalMajFaultsRaised = currentTotalMajorFaultsRaised;
+            status = prevData[procData->d_pid].status;
+        }
+        else
+        {
+            timeDiff_usec = currentTime_usec;
+            if(timeDiff_usec == 0) timeDiff_usec = 1;
+            cpuUseRaise = 100*(currentTotalUsedCPUTime)/(sysconf(_SC_CLK_TCK)*timeDiff_usec/1000000);
+            cpuUseRaise_User = 100*(currentUserUsedCPUTime)/(sysconf(_SC_CLK_TCK)*timeDiff_usec/1000000);
+            cpuUseRaise_System = 100*(currentSystemUsedCPUTime)/(sysconf(_SC_CLK_TCK)*timeDiff_usec/1000000);
+            if(ppid == 0)
+                RDK_LOG(RDK_LOG_TRACE1, "LOG.RDK.CPUPROCANALYZER", "%s(%d): %d %0.2lf %0.2lf %0.2lf %ld %0.2lf %0.2lf\n", __func__, __LINE__, procData->d_pid, cpuUseRaise, cpuUseRaise_User, cpuUseRaise_System, currentTotalUsedCPUTime, sysconf(_SC_CLK_TCK), timeDiff_usec);
+            majorFaultsRaise = (currentTotalMajorFaultsRaised);
+        }
 
-        if(prevData[procData->d_pid].status != 1)
+        if( (!is_dynamic) && (status != 1) )
         {
             sprintf(tmp_string, "/proc/%d/cmdline", procData->d_pid);
             FILE* fp_cmd = fopen(tmp_string, "r");
@@ -1109,45 +1202,47 @@ int LogProcData(stProcData* procData, int ppid=0, char* pname="",int is_dynamic=
 
                 if(telemetryOnly == false)
                 {
-                fprintf(fp_dataOut, "Command-Line : %s\n\n", tmp_string);
-                if(PROC_MASK)
-                {
-                    fprintf(fp_dataOut, "El-Time\tTimeStamp\t");
-                    if(PROC_MASK & CPU_MASK)
+                    fprintf(fp_dataOut, "Command-Line : %s\n\n", tmp_string);
+                    if(PROC_MASK)
                     {
-                       fprintf(fp_dataOut, "\tCPU%\tCPU%:U\tCPU%:S\tMjrFlts");
+                        fprintf(fp_dataOut, "El-Time\tTimeStamp\t");
+                        if(PROC_MASK & CPU_MASK)
+                        {
+                           fprintf(fp_dataOut, "\tCPU%\tCPU%:U\tCPU%:S\tMjrFlts");
+                        }
+                        if(PROC_MASK & MEMORY_MASK)
+                        {
+                           fprintf(fp_dataOut, "\tVmSize\tVmRSS\tVmStk");
+                        }
+                        if(PROC_MASK & THREADCOUNT_MASK)
+                        {
+                           fprintf(fp_dataOut, "\tThreadCount");
+                        }
+                        if(PROC_MASK & FDCOUNT_MASK)
+                        {
+                           fprintf(fp_dataOut, "\tFDCount");
+                        }
+                        fprintf(fp_dataOut, "\n");
                     }
-                    if(PROC_MASK & MEMORY_MASK)
+                    else
                     {
-                       fprintf(fp_dataOut, "\tVmSize\tVmRSS\tVmStk");
+                       fprintf(fp_dataOut, "El-Time\tTimeStamp\t\tCPU%\tCPU%:U\tCPU%:S\tMjrFlts\tVmSize\tVmRSS\tVmStk\tThreadCount\tFDCount\n");
                     }
-                    if(PROC_MASK & THREADCOUNT_MASK)
-                    {
-                       fprintf(fp_dataOut, "\tThreadCount");
-                    }
-                    if(PROC_MASK & FDCOUNT_MASK)
-                    {
-                       fprintf(fp_dataOut, "\tFDCount");
-                    }
-                    fprintf(fp_dataOut, "\n");
-                }
-                else
-                {
-                   fprintf(fp_dataOut, "El-Time\tTimeStamp\t\tCPU%\tCPU%:U\tCPU%:S\tMjrFlts\tVmSize\tVmRSS\tVmStk\tThreadCount\tFDCount\n");
                 }
             }
         }
-        }
 
-       if(is_dynamic ==1 )
+       if(is_dynamic == 1)
         {
             sprintf(tmp_string, "/proc/%d/stat", procData->d_pid);
             FILE *f = fopen(tmp_string, "r");
-            if ( f == 0 ) {
+            if ( f == 0 )
+            {
                 RDK_LOG(RDK_LOG_ERROR, "LOG.RDK.CPUPROCANALYZER","Failed to open /proc/%d/stat/ of dynamic process\n", procData->d_pid);
                 return 0;
             }
-            else {
+            else
+            {
                 fscanf(f, " %c %d %d %d %d %d %u %lu %lu %lu %lu %lu %lu %ld %ld %ld %ld %ld %ld %llu %lu %ld %lu %lu %lu %lu %lu %lu %lu %lu %lu %lu %lu %lu %lu %d %d %u %u %llu %lu %ld", &procData->c_state, &procData->d_ppid, &procData->d_pgrp, &procData->d_session, &procData->d_tty_nr, &procData->d_tpgid, &procData->u_flags, &procData->lu_minflt, &procData->lu_cminflt, &procData->lu_majflt, &procData->lu_cmajflt, &procData->lu_utime, &procData->lu_stime, &procData->ld_cutime, &procData->ld_cstime, &procData->ld_priority, &procData->ld_nice, &procData->ld_num_threads, &procData->ld_itrealvalue, &procData->llu_starttime, &procData->lu_vsize, &procData->ld_rss, &procData->lu_rsslim, &procData->lu_startcode, &procData->lu_endcode, &procData->lu_startstack, &procData->lu_kstkesp, &procData->lu_kstkeip, &procData->lu_signal, &procData->lu_blocked, &procData->lu_sigignore, &procData->lu_sigcatch, &procData->lu_wchan, &procData->lu_nswap, &procData->lu_cnswap, &procData->d_exit_signal, &procData->d_processor, &procData->u_rt_priority, &procData->u_policy, &procData->llu_delayacct_blkio_ticks, &procData->lu_guest_time,&procData->ld_cguest_time);
                 cpuUseRaise= procData->lu_utime + procData->lu_stime;
                 cpuUseRaise_User = procData->lu_utime;
@@ -1155,18 +1250,20 @@ int LogProcData(stProcData* procData, int ppid=0, char* pname="",int is_dynamic=
 
                 if(telemetryOnly == false)
                 {
-                if(PROC_MASK)
+                    fprintf(fp_dataOut, "El-Time\tTimeStamp\t\tCPU%\tCPU%:U\tCPU%:S\tMjrFlts\tVmSize\tVmRSS\tVmStk\tThreadCount\tFDCount\n");
+                    fprintf(fp_dataOut, "%ld\t%s\t%0.2lf\t%0.2lf\t%0.2lf\t%d\t%ld\t%ld\t%ld\t%ld\t\t%d\t\n", totalTimeElapsed_sec, GetCurTimeStamp(), cpuUseRaise, cpuUseRaise_User, cpuUseRaise_System, procData->lu_majflt, procData->lu_vsize, procData->ld_rss, vmStack, ((procData->ld_num_threads)-1), FDCount);                    
+/*              if(PROC_MASK)
                 {
                     fprintf(fp_dataOut, "%ld\t%s", totalTimeElapsed_sec, GetCurTimeStamp());
                     if(PROC_MASK & CPU_MASK)
                     {
-                      fprintf(fp_dataOut, "\t%0.2lf\t%0.2lf\t%0.2lf\t%d", cpuUseRaise, cpuUseRaise_User, cpuUseRaise_System, majorFaultsRaise);
-                      RDK_LOG(RDK_LOG_TRACE1, "LOG.RDK.CPUPROCANALYZER", "%s(%d): %0.2lf %0.2lf %0.2lf %d \n", __func__, __LINE__, cpuUseRaise, cpuUseRaise_User, cpuUseRaise_System, majorFaultsRaise);
+                      fprintf(fp_dataOut, "\t%0.2lf\t%0.2lf\t%0.2lf\t%d", cpuUseRaise, cpuUseRaise_User, cpuUseRaise_System, procData->lu_majflt);
+                      RDK_LOG(RDK_LOG_TRACE1, "LOG.RDK.CPUPROCANALYZER", "%s(%d): %0.2lf %0.2lf %0.2lf %d \n", __func__, __LINE__, cpuUseRaise, cpuUseRaise_User, cpuUseRaise_System, procData->lu_majflt);
                     }
                     if(PROC_MASK & MEMORY_MASK)
                     {
-                       fprintf(fp_dataOut, "\t%ld\t%ld\t%ld", vmSize, vmRSS, vmStack);
-                       RDK_LOG(RDK_LOG_TRACE1, "LOG.RDK.CPUPROCANALYZER", "%s(%d): %ld %ld %ld \n", __func__, __LINE__, vmSize, vmRSS, vmStack);
+                       fprintf(fp_dataOut, "\t%ld\t%ld\t%ld", procData->lu_vsize, procData->ld_rss, vmStack);
+                       RDK_LOG(RDK_LOG_TRACE1, "LOG.RDK.CPUPROCANALYZER", "%s(%d): %ld %ld %ld \n", __func__, __LINE__, procData->lu_vsize, procData->ld_rss, vmStack);
                     }
                     if(PROC_MASK & THREADCOUNT_MASK)
                     {
@@ -1182,75 +1279,93 @@ int LogProcData(stProcData* procData, int ppid=0, char* pname="",int is_dynamic=
                 }
                 else
                 {
-                   fprintf(fp_dataOut, "%ld\t%s\t%0.2lf\t%0.2lf\t%0.2lf\t%d\t%ld\t%ld\t%ld\t%ld\t\t%d\t\n", totalTimeElapsed_sec, GetCurTimeStamp(), cpuUseRaise, cpuUseRaise_User, cpuUseRaise_System, majorFaultsRaise, vmSize, vmRSS, vmStack, ((procData->ld_num_threads)-1), FDCount);
-                   RDK_LOG(RDK_LOG_TRACE1, "LOG.RDK.CPUPROCANALYZER", "%s(%d): %0.2lf %0.2lf %0.2lf %d %ld %ld %ld %ld %d \n", __func__, __LINE__, cpuUseRaise, cpuUseRaise_User, cpuUseRaise_System, majorFaultsRaise, vmSize, vmRSS, vmStack, ((procData->ld_num_threads)-1), FDCount);
+                   fprintf(fp_dataOut, "%ld\t%s\t%0.2lf\t%0.2lf\t%0.2lf\t%d\t%ld\t%ld\t%ld\t%ld\t\t%d\t\n", totalTimeElapsed_sec, GetCurTimeStamp(), cpuUseRaise, cpuUseRaise_User, cpuUseRaise_System, procData->lu_majflt, procData->lu_vsize, procData->ld_rss, vmStack, ((procData->ld_num_threads)-1), FDCount);
+                   RDK_LOG(RDK_LOG_TRACE1, "LOG.RDK.CPUPROCANALYZER", "%s(%d): %0.2lf %0.2lf %0.2lf %d %ld %ld %ld %ld %d \n", __func__, __LINE__, cpuUseRaise, cpuUseRaise_User, cpuUseRaise_System, procData->lu_majflt, procData->lu_vsize, procData->ld_rss, vmStack, ((procData->ld_num_threads)-1), FDCount);
+                } */
                 }
-            }
             }
             fclose(f);
        }
 
-       if(prevData[procData->d_pid].status)
+       if( (!is_dynamic) && status )
        {
             if(telemetryOnly == false)
             {
-            if(PROC_MASK)
-            {
-                fprintf(fp_dataOut, "%ld\t%s", totalTimeElapsed_sec, GetCurTimeStamp());
-                if(PROC_MASK & CPU_MASK)
+                if(PROC_MASK)
                 {
-                   fprintf(fp_dataOut, "\t%0.2lf\t%0.2lf\t%0.2lf\t%d", cpuUseRaise, cpuUseRaise_User, cpuUseRaise_System, majorFaultsRaise);
-                   RDK_LOG(RDK_LOG_TRACE1, "LOG.RDK.CPUPROCANALYZER", "%s(%d): %0.2lf %0.2lf %0.2lf %d \n", __func__, __LINE__, cpuUseRaise, cpuUseRaise_User, cpuUseRaise_System, majorFaultsRaise);
+                    fprintf(fp_dataOut, "%ld\t%s", totalTimeElapsed_sec, GetCurTimeStamp());
+                    if(PROC_MASK & CPU_MASK)
+                    {
+                       fprintf(fp_dataOut, "\t%0.2lf\t%0.2lf\t%0.2lf\t%d", cpuUseRaise,
+                               cpuUseRaise_User, cpuUseRaise_System, majorFaultsRaise);
+                       RDK_LOG(RDK_LOG_TRACE1, "LOG.RDK.CPUPROCANALYZER", "%s(%d): %0.2lf %0.2lf %0.2lf %d \n",
+                               __func__, __LINE__, cpuUseRaise, cpuUseRaise_User,
+                               cpuUseRaise_System, majorFaultsRaise);
+                    }
+                    if(PROC_MASK & MEMORY_MASK)
+                    {
+                       fprintf(fp_dataOut, "\t%ld\t%ld\t%ld", vmSize, vmRSS, vmStack);
+                       RDK_LOG(RDK_LOG_TRACE1, "LOG.RDK.CPUPROCANALYZER", "%s(%d): %ld %ld %ld \n",
+                               __func__, __LINE__, vmSize, vmRSS, vmStack);
+                    }
+                    if(PROC_MASK & THREADCOUNT_MASK)
+                    {
+                       fprintf(fp_dataOut, "\t%ld\t", ((procData->ld_num_threads)-1));
+                       RDK_LOG(RDK_LOG_TRACE1, "LOG.RDK.CPUPROCANALYZER", "%s(%d): %ld \n",
+                               __func__, __LINE__, ((procData->ld_num_threads)-1));
+                    }
+                    if(PROC_MASK & FDCOUNT_MASK)
+                    {
+                       fprintf(fp_dataOut, "\t%d\t", FDCount);
+                       RDK_LOG(RDK_LOG_TRACE1, "LOG.RDK.CPUPROCANALYZER", "%s(%d): %d \n", __func__,
+                               __LINE__, FDCount);
+                    }
+                    fprintf(fp_dataOut, "\n");
                 }
-                if(PROC_MASK & MEMORY_MASK)
+                else
                 {
-                   fprintf(fp_dataOut, "\t%ld\t%ld\t%ld", vmSize, vmRSS, vmStack);
-                   RDK_LOG(RDK_LOG_TRACE1, "LOG.RDK.CPUPROCANALYZER", "%s(%d): %ld %ld %ld \n", __func__, __LINE__, vmSize, vmRSS, vmStack);
+                   fprintf(fp_dataOut, "%ld\t%s\t%0.2lf\t%0.2lf\t%0.2lf\t%d\t%ld\t%ld\t%ld\t%ld\t\t%d\t\n",
+                           totalTimeElapsed_sec, GetCurTimeStamp(), cpuUseRaise, cpuUseRaise_User,
+                           cpuUseRaise_System, majorFaultsRaise, vmSize, vmRSS, vmStack,
+                           ((procData->ld_num_threads)-1), FDCount);
+                   RDK_LOG(RDK_LOG_TRACE1, "LOG.RDK.CPUPROCANALYZER", "%s(%d): %0.2lf %0.2lf %0.2lf %d %ld %ld %ld %ld %d \n",
+                           __func__, __LINE__, cpuUseRaise, cpuUseRaise_User, cpuUseRaise_System,
+                           majorFaultsRaise, vmSize, vmRSS, vmStack, ((procData->ld_num_threads)-1),
+                           FDCount);
                 }
-                if(PROC_MASK & THREADCOUNT_MASK)
-                {
-                   fprintf(fp_dataOut, "\t%ld\t", ((procData->ld_num_threads)-1));
-                   RDK_LOG(RDK_LOG_TRACE1, "LOG.RDK.CPUPROCANALYZER", "%s(%d): %ld \n", __func__, __LINE__, ((procData->ld_num_threads)-1));
-                }
-                if(PROC_MASK & FDCOUNT_MASK)
-                {
-                   fprintf(fp_dataOut, "\t%d\t", FDCount);
-                   RDK_LOG(RDK_LOG_TRACE1, "LOG.RDK.CPUPROCANALYZER", "%s(%d): %d \n", __func__, __LINE__, FDCount);
-                }
-                fprintf(fp_dataOut, "\n");
-            }
-            else
-            {
-               fprintf(fp_dataOut, "%ld\t%s\t%0.2lf\t%0.2lf\t%0.2lf\t%d\t%ld\t%ld\t%ld\t%ld\t\t%d\t\n", totalTimeElapsed_sec, GetCurTimeStamp(), cpuUseRaise, cpuUseRaise_User, cpuUseRaise_System, majorFaultsRaise, vmSize, vmRSS, vmStack, ((procData->ld_num_threads)-1), FDCount);
-               RDK_LOG(RDK_LOG_TRACE1, "LOG.RDK.CPUPROCANALYZER", "%s(%d): %0.2lf %0.2lf %0.2lf %d %ld %ld %ld %ld %d \n", __func__, __LINE__, cpuUseRaise, cpuUseRaise_User, cpuUseRaise_System, majorFaultsRaise, vmSize, vmRSS, vmStack, ((procData->ld_num_threads)-1), FDCount);
-            }
+           }
        }
-       }
-           fclose(fp_dataOut);
+       fclose(fp_dataOut);
 
        #if defined  PROCANALYZER_BROADBAND
-       //Telemetry event send
-       if(ppid == 0)
-       {
-           char eventName[32]={'\0'};
-           char telemetry_buf[128] = {'\0'};
-           snprintf(eventName, sizeof(eventName), "CPA_INFO_%s", procData->s_comm);
-           snprintf(telemetry_buf, sizeof(telemetry_buf), "%ld,%0.2lf,%d,%d", vmRSS, cpuUseRaise, FDCount, procData->ld_num_threads-1);
-           RDK_LOG(RDK_LOG_INFO, "LOG.RDK.CPUPROCANALYZER","Event : %s, Value : %s\n", eventName, telemetry_buf);
-           t2_event_s(eventName, telemetry_buf);
-       }
+         //Telemetry event send
+         if(ppid == 0)
+         {
+             char eventName[32]={'\0'};
+             char telemetry_buf[128] = {'\0'};
+             snprintf(eventName, sizeof(eventName), "CPA_INFO_%s", procData->s_comm);
+             snprintf(telemetry_buf, sizeof(telemetry_buf), "%ld,%0.2lf,%d,%d", vmRSS, cpuUseRaise,
+                      FDCount, procData->ld_num_threads-1);
+             RDK_LOG(RDK_LOG_INFO, "LOG.RDK.CPUPROCANALYZER","Event : %s, Value : %s\n", eventName,
+                     telemetry_buf);
+             t2_event_s(eventName, telemetry_buf);
+         }
        #endif
     }
     else
     {
         if(telemetryOnly == false)
         {
-           RDK_LOG(RDK_LOG_ERROR, "LOG.RDK.CPUPROCANALYZER","%s(%d): ERROR opening the file: %s\n", __func__, __LINE__, tmp_string);
+           RDK_LOG(RDK_LOG_ERROR, "LOG.RDK.CPUPROCANALYZER","%s(%d): ERROR opening the file: %s\n",
+                                   __func__, __LINE__, tmp_string);
         }
         return 0;
     }
 
-    prevData[procData->d_pid].status = 1;
+    if (!is_dynamic)
+    {
+        prevData[procData->d_pid].status = 1;
+    }
     return 1;
 }
 
@@ -1267,8 +1382,10 @@ static int netlink_connect()
     struct sockaddr_nl nl_sockaddr;
 
     netlink_sock = socket(PF_NETLINK, SOCK_DGRAM, NETLINK_CONNECTOR);
-    if (netlink_sock == -1) {
-        RDK_LOG(RDK_LOG_ERROR, "LOG.RDK.CPUPROCANALYZER","Failed to create socket. Error code = %d \n", errno);
+    if (netlink_sock == -1)
+    {
+        RDK_LOG(RDK_LOG_ERROR, "LOG.RDK.CPUPROCANALYZER","Failed to create socket. Error code = %d \n",
+                errno);
         return -1;
     }
 
@@ -1277,8 +1394,9 @@ static int netlink_connect()
     nl_sockaddr.nl_pid = getpid();
 
     rc = bind(netlink_sock, (struct sockaddr *)&nl_sockaddr, sizeof(nl_sockaddr));
-    if (rc == -1) {
-        RDK_LOG(RDK_LOG_ERROR, "LOG.RDK.CPUPROCANALYZER","bind operation failed, closing the socket\n");
+    if (rc == -1)
+    {
+        RDK_LOG(RDK_LOG_ERROR,"LOG.RDK.CPUPROCANALYZER","bind operation failed, closing the socket\n");
         close(netlink_sock);
         return -1;
     }
@@ -1292,9 +1410,11 @@ static int netlink_connect()
 static int subscribe_proc_events(int netlink_sock, bool enable)
 {
     int retCode;
-    struct __attribute__ ((aligned(NLMSG_ALIGNTO))) {
+    struct __attribute__ ((aligned(NLMSG_ALIGNTO)))
+    {
         struct nlmsghdr nl_header;
-        struct __attribute__ ((__packed__)) {
+        struct __attribute__ ((__packed__))
+        {
             struct cn_msg cn_message;
             enum proc_cn_mcast_op cn_mcast;
         };
@@ -1313,7 +1433,8 @@ static int subscribe_proc_events(int netlink_sock, bool enable)
     netlink_msg.cn_mcast = enable ? PROC_CN_MCAST_LISTEN : PROC_CN_MCAST_IGNORE;
 
     retCode = send(netlink_sock, &netlink_msg, sizeof(netlink_msg), 0);
-    if (retCode == -1) {
+    if (retCode == -1)
+    {
         RDK_LOG(RDK_LOG_ERROR, "LOG.RDK.CPUPROCANALYZER","netlink send  failed\n");
         return -1;
     }
@@ -1331,27 +1452,34 @@ static int handle_process_events(int netlink_sock)
     int retCode;
     stProcData dProcData;
 
-    struct __attribute__ ((aligned(NLMSG_ALIGNTO))) {
+    struct __attribute__ ((aligned(NLMSG_ALIGNTO)))
+    {
         struct nlmsghdr nl_header;
-        struct __attribute__ ((__packed__)) {
+        struct __attribute__ ((__packed__))
+        {
             struct cn_msg cn_message;
             struct proc_event process_event;
         };
     }
     netlink_msg;
 
-    while (!need_exit) {
+    while (!need_exit)
+    {
         retCode = recv(netlink_sock, &netlink_msg, sizeof(netlink_msg), 0);
         memset(&dProcData,0,sizeof(dProcData));
-        if (retCode == 0) {
+        if (retCode == 0)
+        {
             /* shutdown? */
             return 0;
-        } else if (retCode == -1) {
+        }
+        else if (retCode == -1)
+        {
             if (errno == EINTR) continue;
             RDK_LOG(RDK_LOG_ERROR, "LOG.RDK.CPUPROCANALYZER","netlink recv failed \n");
             return -1;
         }
-        switch (netlink_msg.process_event.what) {
+        switch (netlink_msg.process_event.what)
+        {
         case PROC_EVENT_NONE:
             RDK_LOG(RDK_LOG_DEBUG,"LOG.RDK.CPUPROCANALYZER","Setting Multicast listen success.\n");
             break;
@@ -1362,16 +1490,45 @@ static int handle_process_events(int netlink_sock)
                     netlink_msg.process_event.event_data.fork.parent_tgid,
                     netlink_msg.process_event.event_data.fork.child_pid,
                     netlink_msg.process_event.event_data.fork.child_tgid);
-            dProcData.d_pid = netlink_msg.process_event.event_data.fork.child_pid;
-            pthread_mutex_lock(&mtx);
-            LogProcData(&dProcData,0,"",1);
-            pthread_mutex_unlock(&mtx);
             break;
        // Received an exec event from netlink socket
         case PROC_EVENT_EXEC:
             RDK_LOG(RDK_LOG_INFO,"LOG.RDK.CPUPROCANALYZER","Exec Proc: TID=%d PID=%d\n",
                     netlink_msg.process_event.event_data.exec.process_pid,
                     netlink_msg.process_event.event_data.exec.process_tgid);
+            dProcData.d_pid = netlink_msg.process_event.event_data.exec.process_pid;
+            LogProcData(&dProcData,0,"",1);
+            break;
+        case PROC_EVENT_UID:
+            RDK_LOG(RDK_LOG_INFO,"LOG.RDK.CPUPROCANALYZER","UID_EVT: PID=%d TID=%d from %d to %d\n",
+                    netlink_msg.process_event.event_data.id.process_pid,
+                    netlink_msg.process_event.event_data.id.process_tgid,
+                    netlink_msg.process_event.event_data.id.r.ruid,
+                    netlink_msg.process_event.event_data.id.e.euid);
+            break;
+        case PROC_EVENT_GID:
+            RDK_LOG(RDK_LOG_INFO,"LOG.RDK.CPUPROCANALYZER","GID_EVT: PID=%d TID=%d from %d to %d\n",
+                    netlink_msg.process_event.event_data.id.process_pid,
+                    netlink_msg.process_event.event_data.id.process_tgid,
+                    netlink_msg.process_event.event_data.id.r.ruid,
+                    netlink_msg.process_event.event_data.id.e.euid);
+            break;
+        case PROC_EVENT_COMM:
+            RDK_LOG(RDK_LOG_INFO,"LOG.RDK.CPUPROCANALYZER","COMM_EVT: PID=%d TID=%d Name=%s\n",
+                    netlink_msg.process_event.event_data.comm.process_pid,
+                    netlink_msg.process_event.event_data.comm.process_tgid,
+                    netlink_msg.process_event.event_data.comm.comm);
+            break;
+        case PROC_EVENT_COREDUMP:
+            RDK_LOG(RDK_LOG_INFO,"LOG.RDK.CPUPROCANALYZER","CORE_DUMP_EVT: PID=%d TID=%d\n",
+                    netlink_msg.process_event.event_data.coredump.process_pid,
+                    netlink_msg.process_event.event_data.coredump.process_tgid);
+            break;
+        case PROC_EVENT_EXIT:
+            RDK_LOG(RDK_LOG_INFO,"LOG.RDK.CPUPROCANALYZER","EXIT_EVT: PID=%d TID=%d, ExitCode=%d\n",
+                    netlink_msg.process_event.event_data.exit.process_pid,
+                    netlink_msg.process_event.event_data.exit.process_tgid,
+                    netlink_msg.process_event.event_data.exit.exit_code);
             break;
         default:
             RDK_LOG(RDK_LOG_INFO,"LOG.RDK.CPUPROCANALYZER","unhandled nelink proc event\n");
@@ -1412,21 +1569,22 @@ static void *handle_proc_ev_thread(void *arg )
 
 int checkifdigit(char* ch,int size)
 {
-        int retid = 1;
-        int i;
-        for(i=0;i<size;i++)
-        {
+    int retid = 1;
+    int i;
+    for(i=0;i<size;i++)
+    {
         if(isdigit(*ch))
         {
-        continue;}
+            continue;
+        }
         else
         {
-          retid = 0;
-          break;
+            retid = 0;
+              break;
         }
         ch=ch+1;
-        }
-        return retid;
+    }
+    return retid;
 }
 
 bool CheckMemLimit (int itr, unsigned long memLimit)
@@ -1463,10 +1621,26 @@ bool CheckMemLimit (int itr, unsigned long memLimit)
     return true;
 }
 
+void AddToExclusionList(char* res)
+{
+    char *newline = strchr( res, '\n' );
+    if ( newline )
+    {
+        *newline = '\0';
+    }
+    char *token = strtok(res, ",");
+    while(token != NULL)
+    {
+        exclude_process_list.push_back(token);
+        token = strtok(NULL, ",");
+    }
+}
+
 /**
  * @brief Main Function.
  *
- * Fetches information such as Load Average value, Used Memory value and Idle Percent value for all the Processes in the list from /opt/logs/cpuprocanalyzer/loadandmem.data.
+ * Fetches information such as Load Average value, Used Memory value and Idle Percent value for
+   all the Processes in the list from /opt/logs/cpuprocanalyzer/loadandmem.data.
  */
 int main(int argc, char** argv)
 {
@@ -1481,6 +1655,7 @@ int main(int argc, char** argv)
     int iteration = 0;
     int pCount = 0;
 
+    FILE* fp_selectedps = NULL;
     int returncode = EXIT_SUCCESS;
     string dynamicFolder;
     int returnid;
@@ -1557,6 +1732,13 @@ int main(int argc, char** argv)
             PROC_MASK = SetMask(res);
             RDK_LOG(RDK_LOG_INFO, "LOG.RDK.CPUPROCANALYZER","PROC MASK is set\n");
         }
+
+        memset(res,0,64);
+        if((read_config_param("FEATURE.CPUPROCANALYZER.DynamicExclusionList",pEnvConfig,res)) != 0)
+        {
+            RDK_LOG(RDK_LOG_INFO, "LOG.RDK.CPUPROCANALYZER","DynamicExclusionList = %s\n", res);
+            AddToExclusionList(res);
+        }
         #endif
 
         //Clearing the contents of the output directory before running the tool
@@ -1598,20 +1780,20 @@ int main(int argc, char** argv)
     int FDCountSystem=0;
 
 
-    if(enableDynamic) {
+    if(enableDynamic)
+    {
         returncode = pthread_create(&process_handler_tid,NULL,handle_proc_ev_thread,NULL);
-
-        if (returncode == -1) {
+        if (returncode == -1)
+        {
             returncode = EXIT_FAILURE;
             RDK_LOG(RDK_LOG_ERROR, "LOG.RDK.CPUPROCANALYZER","Dynamic process thread creation failed \n");
         }
     }
 
-    while (iteration++, !terminate && CheckMemLimit (iteration,memoryLimit))/*&& (iteration < ITERATION_THRESHOLD) && CheckMemLimit (iteration))*/
+    while (iteration++, !terminate && CheckMemLimit (iteration,memoryLimit))
     {
         //Capture Load Average value
         FILE *fp;
-        RDK_LOG(RDK_LOG_INFO, "LOG.RDK.CPUPROCANALYZER","Inside while.....\n");
         if(telemetryOnly == false)
         {
         if(SYS_MASK)
@@ -1663,7 +1845,6 @@ int main(int argc, char** argv)
         {
             if(firstIter)
             {
-                RDK_LOG(RDK_LOG_INFO, "LOG.RDK.CPUPROCANALYZER","First Iter = %d\n", firstIter);
                 if(SYS_MASK)
                 {
                     RDK_LOG(RDK_LOG_INFO, "LOG.RDK.CPUPROCANALYZER","SYS_MASK NOT NULL, write data to loadandmem file\n");
@@ -1700,7 +1881,6 @@ int main(int argc, char** argv)
 
             if(SYS_MASK)
             {
-                RDK_LOG(RDK_LOG_INFO, "LOG.RDK.CPUPROCANALYZER","Start printing values to loadandmem file\n");
                 fprintf(fp, "%s", GetCurTimeStamp());
                 if(SYS_MASK & LOADAVG_MASK)
                 {
@@ -1774,13 +1954,17 @@ int main(int argc, char** argv)
                             memset(buf2,0,64);
                         }
                         pclose(ptr2);
-                    } else {
+                    }
+                    else
+                    {
                         RDK_LOG(RDK_LOG_INFO, "LOG.RDK.CPUPROCANALYZER", "%s(%d): Popen failure for process, %s\n", __func__, __LINE__, buf1);
                     }
                     memset(buf1,0,64);
                  }
                  fclose (fp);
-              } else {
+              }
+              else
+              {
                   RDK_LOG(RDK_LOG_INFO, "LOG.RDK.CPUPROCANALYZER", "%s(%d): Process file open failure\n", __func__, __LINE__);
               }
               fclose(ptr1);
@@ -1789,14 +1973,16 @@ int main(int argc, char** argv)
            {
               if(telemetryOnly == false)
               {
-                  RDK_LOG(RDK_LOG_ERROR,"LOG.RDK.CPUPROCANALYZER"," Error opening the file: %s",ps_filename.c_str());
+                  RDK_LOG(RDK_LOG_ERROR,"LOG.RDK.CPUPROCANALYZER"," Error opening the file: %s",
+                                         ps_filename.c_str());
                   continue;
               }
            }
         }
         else
         {
-            RDK_LOG(RDK_LOG_INFO, "LOG.RDK.CPUPROCANALYZER", "%s(%d): Monitoring at system level only...\n", __func__, __LINE__);
+            RDK_LOG(RDK_LOG_INFO, "LOG.RDK.CPUPROCANALYZER", "%s(%d): Monitoring at system level only...\n",
+                                   __func__, __LINE__);
             monitorSysLevel = true;
         }
 
@@ -1811,15 +1997,12 @@ int main(int argc, char** argv)
                    if(ferror(fp_selectedps) || feof(fp_selectedps))
                        break;
                    sscanf(tmp_string, "%d", &procData.d_pid);
-                   pthread_mutex_lock(&mtx);
                    RDK_LOG(RDK_LOG_INFO, "LOG.RDK.CPUPROCANALYZER","Calling LogProcData\n");
                    if(!LogProcData(&procData,0,"",0,telemetryOnly))
                    {
-                       pthread_mutex_unlock(&mtx);
                        continue;
                    }
                    pCount++;
-                   pthread_mutex_unlock(&mtx);
                    if(telemetryOnly == false)
                    {
                    sprintf(tmp_string, "ls /proc/%d/task/ > %s%d_%s/threads.list", procData.d_pid, outputDir.c_str(), procData.d_pid, procData.s_comm);
@@ -1836,9 +2019,7 @@ int main(int argc, char** argv)
                            sscanf(tmp_string, "%d", &threadData.d_pid);
                            if(threadData.d_pid != procData.d_pid)
                            {
-                               pthread_mutex_lock(&mtx);
                                LogProcData(&threadData, procData.d_pid, procData.s_comm);
-                               pthread_mutex_unlock(&mtx);
                            }
                        }
                        fclose(fp_thread_list);
@@ -1854,11 +2035,16 @@ int main(int argc, char** argv)
                    stPrevData preData = it->second;
                    if(preData.status == 0)
                    {
-                       RDK_LOG(RDK_LOG_ERROR, "LOG.RDK.CPUPROCANALYZER","%s(%d): ***Removing %d from map***\n", __func__, __LINE__, it->first);
+                       RDK_LOG(RDK_LOG_ERROR, "LOG.RDK.CPUPROCANALYZER","%s(%d): ***Removing %d from map***\n",
+                                               __func__, __LINE__, it->first);
                        prevData.erase(it);
                    }
                    else
+                   {
+                       RDK_LOG(RDK_LOG_INFO,"LOG.RDK.CPUPROCANALYZER", "Set status to 0, PID = %d\n\n",
+                                             it->first);
                        preData.status = 0;
+                   }
                    ++it;
                }
            }
@@ -1866,11 +2052,13 @@ int main(int argc, char** argv)
            {
                if(telemetryOnly == false)
                {
-                   RDK_LOG(RDK_LOG_ERROR, "LOG.RDK.CPUPROCANALYZER","%s(%d): ERROR opening the file: %s\n", __func__, __LINE__, ps_filename.c_str());
+                   RDK_LOG(RDK_LOG_ERROR, "LOG.RDK.CPUPROCANALYZER","%s(%d): ERROR opening the file: %s\n",
+                                           __func__, __LINE__, ps_filename.c_str());
                }
            }
 
-           RDK_LOG(RDK_LOG_INFO,"LOG.RDK.CPUPROCANALYZER", "[%d]No. of process monitored : %d\n\n", iteration, pCount);
+           RDK_LOG(RDK_LOG_INFO,"LOG.RDK.CPUPROCANALYZER", "[%d]No. of process monitored : %d\n\n",
+                                 iteration, pCount);
            pCount = 0;
         }
 

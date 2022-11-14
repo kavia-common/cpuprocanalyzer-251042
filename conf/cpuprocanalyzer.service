@@ -21,7 +21,7 @@ Description=CPU Proc Analyzer Deamon
 ConditionPathExists=/tmp/PROC_ANALYZER_ENABLE
 
 [Service]
-ExecStart=/bin/sh -c 'nice -n 19 /usr/bin/cpuprocanalyzer'
+ExecStart=/bin/sh -c '/usr/bin/cpuprocanalyzer'
 ExecStop=/bin/kill -15 $MAINPID
 
 [Install]
