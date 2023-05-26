@@ -21,7 +21,7 @@ Description=CPU Proc Analyzer Deamon
 OnFailure=path-fail-notifier@%n.service
 
 [Path]
-PathExists=/tmp/PROC_ANALYZER_ENABLE
+PathChanged=/tmp/PROC_ANALYZER_ENABLE
 Unit=cpuprocanalyzer.service
 
 [Install]
