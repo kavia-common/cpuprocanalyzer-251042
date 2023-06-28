@@ -157,7 +157,7 @@ struct stPrevData
 struct stCPUInfo
 {
     unsigned long long total;
-    unsigned long long idle;
+    unsigned long long active;
 } prevCPUInfo;
 
 typedef struct EnvVarNode
@@ -258,6 +258,7 @@ int read_config_param(const char *paramname,const char *filename,char *res)
                 pch=strchr(tmp,'=');
                 pch=pch+1;
                 strncpy(res,pch,BUFF_SIZE_64);
+                fclose(fp);
                 return 1;
             }
             memset(tmp_string,0,128);
@@ -828,7 +829,7 @@ void GetUsedMemory(unsigned long* mem)
  *
  * @param[out] idlepercent      Idle Percent Value
  */
-void GetIdlePercent(float* idlePercent)
+/*void GetIdlePercent(float* idlePercent)
 {
     char buf[320];
     unsigned long u, n, s, i, w, x, y, z;
@@ -847,8 +848,28 @@ void GetIdlePercent(float* idlePercent)
         prevCPUInfo.idle = currentCPUInfo.idle;
         fclose(fp);
     }
+}*/
+void GetUsedPercent(float* UsedPercent)
+{
+    char stat_buf[320]={0};
+    unsigned long u, n, s, i, w, x, y, z;
+    stCPUInfo currentCPUInfo;
+    FILE* fp = fopen("/proc/stat", "r");
+    if(fp)
+    {
+        fgets(stat_buf, sizeof(stat_buf) - 1, fp);
+        if(stat_buf[0] != '\0')
+        {
+            sscanf(stat_buf, "cpu %lu %lu %lu %lu %lu %lu %lu %lu", &u, &n, &s, &i, &w, &x, &y, &z);
+            currentCPUInfo.total = u + s + i + w + x + y + z;
+            currentCPUInfo.active = currentCPUInfo.total-i;
+            *UsedPercent = (float)(currentCPUInfo.active - prevCPUInfo.active)/(currentCPUInfo.total - prevCPUInfo.total)*(100);
+            prevCPUInfo.total = currentCPUInfo.total;
+            prevCPUInfo.active = currentCPUInfo.active;
+        }
+        fclose(fp);
+    }
 }
-
 /**
  * @brief This function to exclude the process list of least concern.
  */
@@ -1774,7 +1795,7 @@ int main(int argc, char** argv)
     unsigned int cliCount = 0;
     float loadAvg;
     unsigned long usedMemory;
-    float idlePercent;
+    float UsedPercent;
     bool firstIter = true;
     bool monitorSysLevel = false;
     int FDCountSystem=0;
@@ -1801,8 +1822,8 @@ int main(int argc, char** argv)
             RDK_LOG(RDK_LOG_INFO, "LOG.RDK.CPUPROCANALYZER","SYS MASK NOT NULL, %d\n", SYS_MASK);
             if(SYS_MASK & CPU_MASK)
             {
-                GetIdlePercent(&idlePercent);
-                RDK_LOG(RDK_LOG_INFO, "LOG.RDK.CPUPROCANALYZER", "%s(%d): Idle: %0.2f\n", __func__, __LINE__, idlePercent);
+                GetUsedPercent(&UsedPercent);
+                RDK_LOG(RDK_LOG_INFO, "LOG.RDK.CPUPROCANALYZER", "%s(%d): Idle: %0.2f\n", __func__, __LINE__, UsedPercent);
             }
             if(SYS_MASK & MEMORY_MASK)
             {
@@ -1828,14 +1849,14 @@ int main(int argc, char** argv)
         else
         {
             RDK_LOG(RDK_LOG_DEBUG, "LOG.RDK.CPUPROCANALYZER","DEFAULT MASK is set\n");
-            GetIdlePercent(&idlePercent);
+            GetUsedPercent(&UsedPercent);
             GetLoadAverage(&loadAvg);
             GetUsedMemory(&usedMemory);
             GetFDCountSystem(&FDCountSystem);
             GetNumOfClientsConnected(&cliCount);
             RDK_LOG(RDK_LOG_INFO, "LOG.RDK.CPUPROCANALYZER", "%s(%d): Load: %0.2f Mem: %ld \
                                         Idle: %0.2f FDCountSystem: %d ClientCount = %d\n",
-                                        __func__, __LINE__, loadAvg, usedMemory, idlePercent,
+                                        __func__, __LINE__, loadAvg, usedMemory, UsedPercent,
                                         FDCountSystem, cliCount);
         }
 
@@ -1892,7 +1913,7 @@ int main(int argc, char** argv)
                 }
                 if(SYS_MASK & CPU_MASK)
                 {
-                   fprintf(fp, "\t%0.2f", idlePercent);
+                   fprintf(fp, "\t%0.2f", UsedPercent);
                 }
                 if(SYS_MASK & FDCOUNT_MASK)
                 {
@@ -1907,7 +1928,7 @@ int main(int argc, char** argv)
             else
             {
                 fprintf(fp, "%s\t%0.2f\t%ld\t%0.2f\t%d\t\t%d\n", GetCurTimeStamp(),
-                             loadAvg, usedMemory, idlePercent, FDCountSystem, cliCount);
+                             loadAvg, usedMemory, UsedPercent, FDCountSystem, cliCount);
             }
             fclose(fp);
         }
