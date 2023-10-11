@@ -363,7 +363,7 @@ char* GetValuesFromFile (char *fname, char *searchStr, char *strValue, unsigned 
         if (strstr(buf1, searchStr))
         {
             memset (srch, 0, sizeof(srch));
-            sprintf(srch, "%s%%s", searchStr);
+            snprintf(srch, BUFF_SIZE_64, "%s%%s", searchStr);//CID:161123-Calling risky function
             sscanf (buf1, srch, tmpStr);
             strncpy (strValue, tmpStr, strValueLen-1);
 
@@ -555,7 +555,8 @@ struct stProcData
     {
         if (!is_dynamic)
         {
-            fscanf(fp_procStat, "%d %s %c %d %d %d %d %d %u %lu %lu %lu %lu %lu %lu %ld %ld %ld %ld %ld %ld %llu %lu %ld %lu %lu %lu %lu %lu %lu %lu %lu %lu %lu %lu %lu %lu %d %d %u %u %llu %lu %ld",
+            //CID:337523-Unchecked return value
+            int result = fscanf(fp_procStat, "%d %s %c %d %d %d %d %d %u %lu %lu %lu %lu %lu %lu %ld %ld %ld %ld %ld %ld %llu %lu %ld %lu %lu %lu %lu %lu %lu %lu %lu %lu %lu %lu %lu %lu %d %d %u %u %llu %lu %ld",
                                 &d_pid, s_comm, &c_state, &d_ppid, &d_pgrp, &d_session, &d_tty_nr,
                                 &d_tpgid, &u_flags, &lu_minflt, &lu_cminflt, &lu_majflt, &lu_cmajflt,
                                 &lu_utime, &lu_stime, &ld_cutime, &ld_cstime, &ld_priority, &ld_nice,
@@ -565,6 +566,10 @@ struct stProcData
                                 &lu_wchan, &lu_nswap, &lu_cnswap, &d_exit_signal, &d_processor,
                                 &u_rt_priority, &u_policy, &llu_delayacct_blkio_ticks, &lu_guest_time,
                                 &ld_cguest_time);
+            if(result == EOF)
+            {
+                    RDK_LOG(RDK_LOG_ERROR, "LOG.RDK.CPUPROCANALYZER","End of file reached.\n");
+            }
             ReadProcessName(s_comm);
             RDK_LOG(RDK_LOG_TRACE1, "LOG.RDK.CPUPROCANALYZER","%s(%d): %d %s %c %d %d %d %d %d %u %lu %lu %lu %lu %lu %lu %ld %ld %ld %ld %ld %ld %llu %lu %ld %lu %lu %lu %lu %lu %lu %lu %lu %lu %lu %lu %lu %lu %d %d %u %u %llu %lu %ld\n",
                                      __func__, __LINE__, d_pid, s_comm, c_state, d_ppid,
@@ -579,12 +584,16 @@ struct stProcData
         }
         else
         {
-            fscanf(fp_procStat, "%d %s %c %d %d %d %d %d %u %lu %lu %lu %lu %lu %lu %ld %ld %ld %ld %ld %ld %llu %lu %ld %lu",
+            int result = fscanf(fp_procStat, "%d %s %c %d %d %d %d %d %u %lu %lu %lu %lu %lu %lu %ld %ld %ld %ld %ld %ld %llu %lu %ld %lu",
                                 &d_pid, s_comm, &c_state, &d_ppid, &d_pgrp, &d_session, &d_tty_nr,
                                 &d_tpgid, &u_flags, &lu_minflt, &lu_cminflt, &lu_majflt, &lu_cmajflt,
                                 &lu_utime, &lu_stime, &ld_cutime, &ld_cstime, &ld_priority, &ld_nice,
                                 &ld_num_threads, &ld_itrealvalue, &llu_starttime, &lu_vsize, &ld_rss,
                                 &lu_rsslim);
+            if(result == EOF)
+            {
+              RDK_LOG(RDK_LOG_ERROR, "LOG.RDK.CPUPROCANALYZER","End of file reached.\n");
+            }
             ReadProcessName(s_comm);
             RDK_LOG(RDK_LOG_TRACE1, "LOG.RDK.CPUPROCANALYZER","%s(%d): %d %s %c %d %d %d %d %d %u %lu %lu %lu %lu %lu %lu %ld %ld %ld %ld %ld %ld %llu %lu %ld %lu\n",
                                     __func__, __LINE__, d_pid, s_comm, c_state, d_ppid, d_pgrp,
@@ -625,9 +634,11 @@ struct stProcData
  * @param[in] ppid                  Parent PID
  * @param[in] pname                 Parent Name
  */
-    void OutFilename(char* outProcFilename, int ppid, char* pname)
+    void OutFilename(char* outProcFilename, int ppid, const char* pname)
     {
-        sprintf(outProcFilename, "%s%d_%s/threads/%d_%s.data", outputDir.c_str(), ppid, pname,
+       //CID:348793-DC.string Buffer
+        char tmp_string[1024] = {0};
+        snprintf(outProcFilename, sizeof(tmp_string), "%s%d_%s/threads/%d_%s.data", outputDir.c_str(), ppid, pname,
                 d_pid, s_comm);
     }
 
@@ -763,7 +774,12 @@ void GetLoadAverage(float* loadavg)
     }
     else
     {
-        fscanf(fp, "%f", loadavg);
+        //CID:45102-Unchecked return value from library
+        if(fscanf(fp, "%f", loadavg) != 1)
+        {
+           RDK_LOG(RDK_LOG_ERROR,"LOG.RDK.CPUPROCANALYZER","%s(%d): ERROR reading load average.",
+                                __func__, __LINE__);
+        }
         fclose(fp);
     }
 }
@@ -913,7 +929,11 @@ void GetFDCount(char* filename, int* FDCount)
     }
     else
     {
-        fscanf(fp, "%d" , FDCount);
+        //CID:280112-Unchecked return value from library
+        if(fscanf(fp, "%d" , FDCount) != 1)
+        {
+            RDK_LOG(RDK_LOG_ERROR, "LOG.RDK.CPUPROCANALYZER","Error reading FD Count\n");
+        }
         pclose(fp);
     }
 }
@@ -937,7 +957,11 @@ void GetFDCountSystem(int* FDCountSystem)
     }
     else
     {
-        fscanf(fp, "%d" , FDCountSystem);
+        //CID:280095-Unchecked return value from library
+        if(fscanf(fp, "%d" , FDCountSystem) != 1)
+        {
+                RDK_LOG(RDK_LOG_ERROR, "LOG.RDK.CPUPROCANALYZER","Error Reading FD Count System Level\n");
+        }
         fclose(fp);
     }
 }
@@ -1010,7 +1034,8 @@ uint SetMask(char* res)
  * @param[in] pname         Parent Name
  * @param[in] is_dynamic    Flag to check dynamically created process.
  */
-int LogProcData(stProcData* procData, int ppid=0, char* pname="",int is_dynamic=0, bool telemetryOnly=0)
+//CID:280113-Parse Warning
+int LogProcData(stProcData* procData, int ppid=0, const char* pname="",int is_dynamic=0, bool telemetryOnly=0)
 {
     char tmp_string[1024] = {0};
     unsigned long vmStack=0;
@@ -1076,11 +1101,15 @@ int LogProcData(stProcData* procData, int ppid=0, char* pname="",int is_dynamic=
     {
         if(PROC_MASK & MEMORY_MASK)
         {
+           //CID:337483,337480,337476-Parse Warning
+           const char *VmStk = "VmStk:";
+           const char *VmSize = "VmSize:";
+           const char *VmRSS = "VmRSS:";
            (ppid != 0) ? sprintf(tmp_string, "/proc/%d/task/%d/status", ppid, procData->d_pid)
            : sprintf(tmp_string, "/proc/%d/status", procData->d_pid);
-           GetMemParams(tmp_string, &vmStack, "VmStk:");
-           GetMemParams(tmp_string, &vmSize, "VmSize:");
-           GetMemParams(tmp_string, &vmRSS, "VmRSS:");
+           GetMemParams(tmp_string, &vmStack, const_cast<char*>(VmStk));
+           GetMemParams(tmp_string, &vmSize, const_cast<char*>(VmSize));
+           GetMemParams(tmp_string, &vmRSS, const_cast<char*>(VmRSS));
         }
         if(PROC_MASK & FDCOUNT_MASK)
         {
@@ -1148,22 +1177,27 @@ int LogProcData(stProcData* procData, int ppid=0, char* pname="",int is_dynamic=
 
     if (ppid != 0)
     {
-        sprintf(tmp_string, "%s/%d_%s/threads/", outputDir.c_str(), ppid, pname);
+        //CID:280115-Calling risky function
+        snprintf(tmp_string, sizeof(tmp_string), "%s/%d_%s/threads/", outputDir.c_str(), ppid, pname);
     }
     else
     {
         if(is_dynamic  == 0)
         {
-            sprintf(tmp_string, "%s%d_%s", outputDir.c_str(), procData->d_pid, procData->s_comm);
+            snprintf(tmp_string, sizeof(tmp_string), "%s%d_%s", outputDir.c_str(), procData->d_pid, procData->s_comm);
         }
         else
         {
-            sprintf(tmp_string, "%s%d_%s", outputDynamicDir.c_str(), procData->d_pid, procData->s_comm);
+            snprintf(tmp_string, sizeof(tmp_string), "%s%d_%s", outputDynamicDir.c_str(), procData->d_pid, procData->s_comm);
         }
     }
 
-    mkdir(tmp_string, S_IRWXU | S_IRWXG | S_IRWXO);
-    (ppid != 0) ? procData->OutFilename(tmp_string, ppid, pname) : procData->OutFilename(tmp_string,is_dynamic);
+    //CID:280101-Unchecked return value
+    if(mkdir(tmp_string, S_IRWXU | S_IRWXG | S_IRWXO) != 0)
+    {
+      RDK_LOG(RDK_LOG_ERROR, "LOG.RDK.CPUPROCANALYZER","Failed to create %s directory\n", tmp_string);
+    }
+    (ppid != 0) ? procData->OutFilename(tmp_string, ppid, const_cast<char*>(pname)) : procData->OutFilename(tmp_string,is_dynamic);
     fp_dataOut = fopen(tmp_string, "a+");
     if(fp_dataOut)
     {
@@ -1189,8 +1223,9 @@ int LogProcData(stProcData* procData, int ppid=0, char* pname="",int is_dynamic=
             cpuUseRaise = 100*(currentTotalUsedCPUTime - prevData[procData->d_pid].prevTotalUsedCPUTime)/(sysconf(_SC_CLK_TCK)*timeDiff_usec/1000000);
             cpuUseRaise_User = 100*(currentUserUsedCPUTime - prevData[procData->d_pid].prevUserUsedCPUTime)/(sysconf(_SC_CLK_TCK)*timeDiff_usec/1000000);
             cpuUseRaise_System = 100*(currentSystemUsedCPUTime - prevData[procData->d_pid].prevSystemUsedCPUTime)/(sysconf(_SC_CLK_TCK)*timeDiff_usec/1000000);
+            //CID:314035-Invalid type in argument to printf format specifier
             if(ppid == 0)
-                RDK_LOG(RDK_LOG_TRACE1, "LOG.RDK.CPUPROCANALYZER", "%s(%d): %d %0.2lf %0.2lf %0.2lf %ld %ld %0.2lf %0.2lf\n", __func__, __LINE__, procData->d_pid, cpuUseRaise, cpuUseRaise_User, cpuUseRaise_System, currentTotalUsedCPUTime, prevData[procData->d_pid].prevTotalUsedCPUTime, sysconf(_SC_CLK_TCK), timeDiff_usec);
+                RDK_LOG(RDK_LOG_TRACE1, "LOG.RDK.CPUPROCANALYZER", "%s(%d): %d %0.2lf %0.2lf %0.2lf %lu %ld %ld %0.2lf\n", __func__, __LINE__, procData->d_pid, cpuUseRaise, cpuUseRaise_User, cpuUseRaise_System, currentTotalUsedCPUTime, prevData[procData->d_pid].prevTotalUsedCPUTime, sysconf(_SC_CLK_TCK), timeDiff_usec);
             majorFaultsRaise = (currentTotalMajorFaultsRaised - prevData[procData->d_pid].prevTotalMajFaultsRaised);
 
             prevData[procData->d_pid].prevTotalUsedCPUTime = currentTotalUsedCPUTime;
@@ -1208,7 +1243,7 @@ int LogProcData(stProcData* procData, int ppid=0, char* pname="",int is_dynamic=
             cpuUseRaise_User = 100*(currentUserUsedCPUTime)/(sysconf(_SC_CLK_TCK)*timeDiff_usec/1000000);
             cpuUseRaise_System = 100*(currentSystemUsedCPUTime)/(sysconf(_SC_CLK_TCK)*timeDiff_usec/1000000);
             if(ppid == 0)
-                RDK_LOG(RDK_LOG_TRACE1, "LOG.RDK.CPUPROCANALYZER", "%s(%d): %d %0.2lf %0.2lf %0.2lf %ld %0.2lf %0.2lf\n", __func__, __LINE__, procData->d_pid, cpuUseRaise, cpuUseRaise_User, cpuUseRaise_System, currentTotalUsedCPUTime, sysconf(_SC_CLK_TCK), timeDiff_usec);
+                RDK_LOG(RDK_LOG_TRACE1, "LOG.RDK.CPUPROCANALYZER", "%s(%d): %d %0.2lf %0.2lf %0.2lf %lu %ld %0.2lf\n", __func__, __LINE__, procData->d_pid, cpuUseRaise, cpuUseRaise_User, cpuUseRaise_System, currentTotalUsedCPUTime, sysconf(_SC_CLK_TCK), timeDiff_usec);
             majorFaultsRaise = (currentTotalMajorFaultsRaised);
         }
 
@@ -1229,7 +1264,8 @@ int LogProcData(stProcData* procData, int ppid=0, char* pname="",int is_dynamic=
                         fprintf(fp_dataOut, "El-Time\tTimeStamp\t");
                         if(PROC_MASK & CPU_MASK)
                         {
-                           fprintf(fp_dataOut, "\tCPU%\tCPU%:U\tCPU%:S\tMjrFlts");
+                           //CID:280106-Invalid printf format string
+                           fprintf(fp_dataOut, "\tCPU%%\tCPU%%:U\tCPU%%:S\tMjrFlts");
                         }
                         if(PROC_MASK & MEMORY_MASK)
                         {
@@ -1247,7 +1283,8 @@ int LogProcData(stProcData* procData, int ppid=0, char* pname="",int is_dynamic=
                     }
                     else
                     {
-                       fprintf(fp_dataOut, "El-Time\tTimeStamp\t\tCPU%\tCPU%:U\tCPU%:S\tMjrFlts\tVmSize\tVmRSS\tVmStk\tThreadCount\tFDCount\n");
+                       //CID:280110-Invalid printf format string
+                       fprintf(fp_dataOut, "El-Time\tTimeStamp\t\tCPU%%\tCPU%%:U\tCPU%%:S\tMjrFlts\tVmSize\tVmRSS\tVmStk\tThreadCount\tFDCount\n");
                     }
                 }
             }
@@ -1271,7 +1308,7 @@ int LogProcData(stProcData* procData, int ppid=0, char* pname="",int is_dynamic=
 
                 if(telemetryOnly == false)
                 {
-                    fprintf(fp_dataOut, "El-Time\tTimeStamp\t\tCPU%\tCPU%:U\tCPU%:S\tMjrFlts\tVmSize\tVmRSS\tVmStk\tThreadCount\tFDCount\n");
+                    fprintf(fp_dataOut, "El-Time\tTimeStamp\t\tCPU%%\tCPU%%:U\tCPU%%:S\tMjrFlts\tVmSize\tVmRSS\tVmStk\tThreadCount\tFDCount\n");
                     fprintf(fp_dataOut, "%ld\t%s\t%0.2lf\t%0.2lf\t%0.2lf\t%d\t%ld\t%ld\t%ld\t%ld\t\t%d\t\n", totalTimeElapsed_sec, GetCurTimeStamp(), cpuUseRaise, cpuUseRaise_User, cpuUseRaise_System, procData->lu_majflt, procData->lu_vsize, procData->ld_rss, vmStack, ((procData->ld_num_threads)-1), FDCount);                    
 /*              if(PROC_MASK)
                 {
@@ -1584,26 +1621,26 @@ static void *handle_proc_ev_thread(void *arg )
     {
         RDK_LOG(RDK_LOG_ERROR, "LOG.RDK.CPUPROCANALYZER","Subscription request failed\n");
     }
+    close(netlink_sock);//CID:11849-Resource Leak
     return NULL;
 }
 
-
-int checkifdigit(char* ch,int size)
+//CID:161016-Structurally dead code
+int checkifdigit(const char* ch, int size)
 {
     int retid = 1;
-    int i;
-    for(i=0;i<size;i++)
+    for (int i = 0; i < size; i++)
     {
-        if(isdigit(*ch))
+       if(isdigit(*ch))
         {
+            ch=ch+1;
             continue;
         }
         else
         {
             retid = 0;
-              break;
+            break;
         }
-        ch=ch+1;
     }
     return retid;
 }
@@ -1615,7 +1652,7 @@ bool CheckMemLimit (int itr, unsigned long memLimit)
     int size_diff=0;
     int cur_mem=0;
     char tmp_filename[128]={0};
-    sprintf(tmp_filename,"du -s %s | awk '{print$1}'",outputDir.c_str());
+    snprintf(tmp_filename, sizeof(tmp_filename), "du -s %s | awk '{print$1}'",outputDir.c_str());//CID:190392-Calling risky function
 
     FILE * fp = popen(tmp_filename, "r");
 
@@ -1763,7 +1800,7 @@ int main(int argc, char** argv)
         #endif
 
         //Clearing the contents of the output directory before running the tool
-        sprintf(tmp_string, "cd %s && rm -rf *", outputDir.c_str());
+        snprintf(tmp_string, sizeof(tmp_string), "cd %s && rm -rf *", outputDir.c_str());
         system(tmp_string);
         RDK_LOG(RDK_LOG_DEBUG, "LOG.RDK.CPUPROCANALYZER","Create this directory always: %s\n", tmp_string);
         mkdir(outputDir.c_str(), S_IRWXU | S_IRWXG | S_IRWXO);
@@ -1894,7 +1931,8 @@ int main(int argc, char** argv)
                 }
                 else
                 {
-                     fprintf(fp, "TimeStamp\t\tLoadAvg\tUsedMem\tIdle%\tFDCountSystem\tClientCount\n");
+                     //CID:280091:Invalid printf format string
+                     fprintf(fp, "TimeStamp\t\tLoadAvg\tUsedMem\tIdle%%\tFDCountSystem\tClientCount\n");
                 }
 
                 firstIter = false;
@@ -1965,7 +2003,7 @@ int main(int argc, char** argv)
                  memset(buf2,0,64);
                  while (fgets(buf1,64,fp)!= NULL)
                  {
-                    sprintf(tmpstring1,"pidof %s",buf1);
+                    snprintf(tmpstring1, sizeof(tmpstring1), "pidof %s", buf1);//CID:47195-Calling risky function
                     FILE *ptr2 = popen(tmpstring1,"r");
                     if (ptr2)
                     {
@@ -2066,6 +2104,7 @@ int main(int argc, char** argv)
                                              it->first);
                        preData.status = 0;
                    }
+                   //Removing-CID:161012-Using invalid iterator- Confirmed that the change is intentional
                    ++it;
                }
            }
