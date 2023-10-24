@@ -3,7 +3,14 @@
 source /etc/device.properties
 source /etc/log_timestamp.sh
 
-WANINTERFACE="erouter0"
+if [ "$BOX_TYPE" = "HUB4" ] || [ "$BOX_TYPE" = "SR213" ]; then
+    #Interface name varies based on the type of connection.
+    #It can be erouter0, vdsl0 or a different name. Better to get it from the DM.
+    WANINTERFACE=`dmcli eRT getv Device.X_RDK_WanManager.CurrentActiveInterface | grep value | awk '{print $NF}'`
+else
+    WANINTERFACE="erouter0"
+fi
+
 PATTERN_FILE="/tmp/proc_pattern_file"
 
 man_usage()
@@ -14,8 +21,8 @@ man_usage()
 # Get the MAC address of the machine
 getMacAddressOnly()
 {
-     mac=`ifconfig $WANINTERFACE | grep HWaddr | cut -d " " -f7 | sed 's/://g'`
-     echo $mac
+    mac=`ifconfig $WANINTERFACE | grep 'HWaddr' | awk '{print $NF}' | sed 's/://g'`
+    echo $mac
 }
 
 if [ $# -lt 1 ]; then
