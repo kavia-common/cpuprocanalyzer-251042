@@ -323,19 +323,20 @@ void ReadProcessName(char* procName)
  */
 void ReadSkippingRandomChar(FILE* fp, char* str)
 {
-    char ch;
+    int ch;
     int i = 0;
-    while(!feof(fp))
+    while (1) 
     {
-        ch = fgetc(fp);
-        if(ferror(fp) || feof(fp)) break;
-        if(ch == 0) ch = ' ';
-        str[i] = ch;
-        ++i;
+      ch = fgetc(fp);
+      if (ch == EOF) 
+        break; // check for end of file and break the loop
+      if (ch == 0) 
+        ch = ' '; // replace null character with space
+      str[i] = (char)ch;
+      ++i;
     }
     str[i] = '\0';
 }
-
 
 /**
  * @brief This function retrieves value of matching string from a file.
@@ -454,34 +455,34 @@ void ReadDeviceName()
  
     #if defined PROCANALYZER_BROADBAND
       memset (mfgname, 0, BUFF_SIZE_16);
-      GetValuesFromFile ("/etc/device.properties", "MANUFACTURE=", mfgname, sizeof(mfgname));
+      GetValuesFromFile ((char*)"/etc/device.properties", (char*)"MANUFACTURE=", mfgname, sizeof(mfgname));
 
       if (strncmp(mfgname,"UNKNOWN",strlen(mfgname)))
       {
-          GetValuesFromFile ("/etc/device.properties", "MFG_NAME=", mfgname, sizeof(mfgname));
+          GetValuesFromFile ((char*)"/etc/device.properties", (char*)"MFG_NAME=", mfgname, sizeof(mfgname));
       }
 
       memset(devicename,0,BUFF_SIZE_16);
-      GetValuesFromFile ("/etc/device.properties", "BOX_TYPE=", devicename, sizeof(devicename));
+      GetValuesFromFile ((char*)"/etc/device.properties", (char*)"BOX_TYPE=", devicename, sizeof(devicename));
     #elif defined PROCANALYZER_EXTENDER
       get_device_param(EXTENDER_VENDOR_NAME_STR,mfgname);
       get_device_param(EXTENDER_MODEL_NAME_STR,devicename);
     #else
       memset (mfgname, 0, BUFF_SIZE_16);
-      GetValuesFromFile ("/etc/device.properties", "MFG_NAME=", mfgname, sizeof(mfgname));
+      GetValuesFromFile ((char*)"/etc/device.properties", (char*)"MFG_NAME=", mfgname, sizeof(mfgname));
       memset(devicename,0,BUFF_SIZE_16);
-      GetValuesFromFile ("/etc/device.properties", "DEVICE_NAME=", devicename, sizeof(devicename));
+      GetValuesFromFile ((char*)"/etc/device.properties", (char*)"DEVICE_NAME=", devicename, sizeof(devicename));
     #endif
 
     memset (name, 0, sizeof(name));
     snprintf (name, BUFF_SIZE_64, "%s%s", mfgname, devicename);
 
     memset(buildname, 0, sizeof(buildname));
-    GetValuesFromFile ("/version.txt", "imagename:", buildname, sizeof(buildname));
+    GetValuesFromFile ((char*)"/version.txt", (char*)"imagename:", buildname, sizeof(buildname));
 
     if (!strcmp(buildname, ""))
     {
-        GetValuesFromFile ("/version.txt", "imagename=", buildname, sizeof(buildname));
+        GetValuesFromFile ((char*)"/version.txt", (char*)"imagename=", buildname, sizeof(buildname));
     }
 
 
@@ -707,7 +708,6 @@ char* GetCurTimeStamp()
     strftime(strTime,80,"%Y-%m-%d %H:%M:%S",timeinfo);
     return strTime;
 }
-
 /**
  * @brief This function gives information about the Memory parameters.
  *
@@ -965,7 +965,6 @@ void GetFDCountSystem(int* FDCountSystem)
         fclose(fp);
     }
 }
-
 /**
  * @brief This is to set the bit mask for System/Process.
 */
@@ -1050,8 +1049,15 @@ int LogProcData(stProcData* procData, int ppid=0, const char* pname="",int is_dy
     FILE* fp_dataOut = NULL;
     string s;
     memset(tmp_string,0,1024);
-    (ppid != 0) ? sprintf(tmp_string, "/proc/%d/task/%d/stat", ppid, procData->d_pid)
-    : sprintf(tmp_string, "/proc/%d/stat", procData->d_pid);
+
+    if(ppid != 0)
+    {
+      snprintf(tmp_string, sizeof(tmp_string), "/proc/%d/task/%d/stat", ppid, procData->d_pid);
+    }
+    else
+    {
+      snprintf(tmp_string, sizeof(tmp_string), "/proc/%d/stat", procData->d_pid);
+    }
 
     fp_stat = fopen(tmp_string, "r");
     if(fp_stat)
@@ -1129,7 +1135,7 @@ int LogProcData(stProcData* procData, int ppid=0, const char* pname="",int is_dy
           4. -bash
       Substring sh in processname can be cross verified with the presence of "sh" in /proc/<pid>/comm
     */
-    sprintf(tmp_string, "/proc/%d/cmdline", procData->d_pid);
+    snprintf(tmp_string, sizeof(tmp_string), "/proc/%d/cmdline", procData->d_pid);
     FILE* fp_cmd = fopen(tmp_string, "r");
     if(fp_cmd)
     {
@@ -1147,7 +1153,7 @@ int LogProcData(stProcData* procData, int ppid=0, const char* pname="",int is_dy
         }
         else if ( strstr(tmp_string,searchstr.c_str()) )
         {
-            sprintf(tmp_string, "/proc/%d/comm", procData->d_pid);
+            snprintf(tmp_string, sizeof(tmp_string), "/proc/%d/comm", procData->d_pid);
             FILE* fp_cmd = fopen(tmp_string, "r");
             if(fp_cmd)
             {
@@ -1163,7 +1169,7 @@ int LogProcData(stProcData* procData, int ppid=0, const char* pname="",int is_dy
     }
 
     /*  Reject kworker_threads  */
-    sprintf(tmp_string, "/proc/%d/comm", procData->d_pid);
+    snprintf(tmp_string, sizeof(tmp_string), "/proc/%d/comm", procData->d_pid);
     fp_cmd = fopen(tmp_string, "r");
     if(fp_cmd)
     {
@@ -1249,7 +1255,7 @@ int LogProcData(stProcData* procData, int ppid=0, const char* pname="",int is_dy
 
         if( (!is_dynamic) && (status != 1) )
         {
-            sprintf(tmp_string, "/proc/%d/cmdline", procData->d_pid);
+            snprintf(tmp_string, sizeof(tmp_string), "/proc/%d/cmdline", procData->d_pid);
             FILE* fp_cmd = fopen(tmp_string, "r");
             if(fp_cmd)
             {
@@ -1292,7 +1298,7 @@ int LogProcData(stProcData* procData, int ppid=0, const char* pname="",int is_dy
 
        if(is_dynamic == 1)
         {
-            sprintf(tmp_string, "/proc/%d/stat", procData->d_pid);
+            snprintf(tmp_string, sizeof(tmp_string), "/proc/%d/stat", procData->d_pid);
             FILE *f = fopen(tmp_string, "r");
             if ( f == 0 )
             {
@@ -1803,10 +1809,17 @@ int main(int argc, char** argv)
         snprintf(tmp_string, sizeof(tmp_string), "cd %s && rm -rf *", outputDir.c_str());
         system(tmp_string);
         RDK_LOG(RDK_LOG_DEBUG, "LOG.RDK.CPUPROCANALYZER","Create this directory always: %s\n", tmp_string);
-        mkdir(outputDir.c_str(), S_IRWXU | S_IRWXG | S_IRWXO);
+        if(mkdir(outputDir.c_str(), S_IRWXU | S_IRWXG | S_IRWXO) != 0)
+        {
+          RDK_LOG(RDK_LOG_ERROR, "LOG.RDK.CPUPROCANALYZER","Failed to create outputDir.c_str() directory\n");
+        }
         if(telemetryOnly == false)
         {
-            mkdir(outputDynamicDir.c_str(), S_IRWXU | S_IRWXG | S_IRWXO);
+            if(mkdir(outputDynamicDir.c_str(), S_IRWXU | S_IRWXG | S_IRWXO) != 0)
+            {
+              RDK_LOG(RDK_LOG_ERROR, "LOG.RDK.CPUPROCANALYZER","Failed to create outputDynammic.c_str() directory\n");
+            }
+
             RDK_LOG(RDK_LOG_DEBUG, "LOG.RDK.CPUPROCANALYZER","Creating if telemetryOnly false, outputDynamicDir.c_str()\n");
         }
         ReadDeviceName();
@@ -1917,7 +1930,7 @@ int main(int argc, char** argv)
                     }
                     if(SYS_MASK & CPU_MASK)
                     {
-                        fprintf(fp, "Idle%\t");
+                        fprintf(fp, "Idle%%\t");
                     }
                     if(SYS_MASK & FDCOUNT_MASK)
                     {
@@ -2030,12 +2043,12 @@ int main(int argc, char** argv)
            }
            else
            {
-              if(telemetryOnly == false)
-              {
-                  RDK_LOG(RDK_LOG_ERROR,"LOG.RDK.CPUPROCANALYZER"," Error opening the file: %s",
+               if(telemetryOnly == false)
+               {
+                   RDK_LOG(RDK_LOG_ERROR,"LOG.RDK.CPUPROCANALYZER"," Error opening the file: %s",
                                          ps_filename.c_str());
-                  continue;
-              }
+                   continue;
+               }
            }
         }
         else
