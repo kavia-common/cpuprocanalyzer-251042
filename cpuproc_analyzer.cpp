@@ -1201,7 +1201,10 @@ int LogProcData(stProcData* procData, int ppid=0, const char* pname="",int is_dy
     //CID:280101-Unchecked return value
     if(mkdir(tmp_string, S_IRWXU | S_IRWXG | S_IRWXO) != 0)
     {
-      RDK_LOG(RDK_LOG_ERROR, "LOG.RDK.CPUPROCANALYZER","Failed to create %s directory\n", tmp_string);
+        if(errno != EEXIST)
+        {
+            RDK_LOG(RDK_LOG_ERROR, "LOG.RDK.CPUPROCANALYZER","Failed to create %s directory\n", tmp_string);
+        }
     }
     (ppid != 0) ? procData->OutFilename(tmp_string, ppid, const_cast<char*>(pname)) : procData->OutFilename(tmp_string,is_dynamic);
     fp_dataOut = fopen(tmp_string, "a+");
