@@ -1537,7 +1537,8 @@ static int handle_process_events(int netlink_sock)
         if (retCode == 0)
         {
             /* shutdown? */
-            return 0;
+            need_exit = true;
+            continue;
         }
         else if (retCode == -1)
         {
